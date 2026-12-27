@@ -1,0 +1,26 @@
+name: Feature request
+description: Propose a change to the CMS experience or shared microfrontend architecture.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: "Search existing issues first. Keep requests focused on one user problem or architecture concern."
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Expected behavior
+      description: Describe the user-visible outcome or contract change.
+    validations:
+      required: true
+  - type: textarea
+    id: architecture
+    attributes:
+      label: Affected modules and contracts
+      description: Optional. Identify likely MFEs, events, storage keys, or build steps.

@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a reproducible problem in the CMS microfrontend platform.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Search existing issues first. Do not include real credentials, private editorial data, or confidential content."
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the affected user workflow.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Root shell and navigation
+        - Angular authentication demo
+        - React editorial
+        - Svelte collaboration
+        - Vue media library
+        - Shared platform contract
+        - Build or deployment
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Navigate to...
+        3. Select...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
