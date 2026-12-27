@@ -17,7 +17,7 @@ test('details panel shows download action only for local media assets', () => {
   assert.match(source, /canDownloadSelectedAsset\(\): boolean \{ return Boolean\(this\.selectedAsset && mediaAssetId\(this\.selectedAsset\.url\)\); \}/);
 });
 
-test('download preparation uses original blob filename/type and revokes the object URL', async () => {
+test('download preparation preserves the file and defers object URL revocation', async () => {
   // Extract the real downloadAsset method and run it against a mocked browser.
   const start = '    async downloadAsset()';
   const end = '    selectAsset(asset: Asset): void {';
@@ -32,6 +32,7 @@ test('download preparation uses original blob filename/type and revokes the obje
 
   const clicks = [];
   const revoked = [];
+  const scheduledRevocations = [];
   const created = [];
   const appended = [];
   const removed = [];
@@ -46,6 +47,7 @@ test('download preparation uses original blob filename/type and revokes the obje
       createObjectURL(b) { created.push(b); return 'blob:mock-url'; },
       revokeObjectURL(u) { revoked.push(u); }
     },
+    setTimeout(callback, delay) { scheduledRevocations.push({ callback, delay }); return scheduledRevocations.length; },
     document: {
       body: {
         appendChild(el) { appended.push(el); },
@@ -67,9 +69,9 @@ test('download preparation uses original blob filename/type and revokes the obje
 
   // eslint-disable-next-line no-new-func
   const fn = new Function(
-    'mediaAssetId', 'readMediaBlob', 'URL', 'document', 'Blob',
+    'mediaAssetId', 'readMediaBlob', 'URL', 'document', 'Blob', 'setTimeout',
     `return (${method.replace(/^async function downloadAsset/, 'async function')});`
-  )(sandbox.mediaAssetId, sandbox.readMediaBlob, sandbox.URL, sandbox.document, sandbox.Blob);
+  )(sandbox.mediaAssetId, sandbox.readMediaBlob, sandbox.URL, sandbox.document, sandbox.Blob, sandbox.setTimeout);
 
   const ctx = {
     selectedAsset: { id: 'a1', name: 'photo.png', url: 'media://asset-1', type: 'image/png' },
@@ -85,6 +87,10 @@ test('download preparation uses original blob filename/type and revokes the obje
   assert.deepEqual(clicks, [{ href: 'blob:mock-url', download: 'photo.png', tag: 'A' }]);
   assert.equal(appended.length, 1);
   assert.equal(removed.length, 1);
+  assert.deepEqual(revoked, []);
+  assert.equal(scheduledRevocations.length, 1);
+  assert.equal(scheduledRevocations[0].delay, 1000);
+  scheduledRevocations[0].callback();
   assert.deepEqual(revoked, ['blob:mock-url']);
   assert.deepEqual(notices, ['Download started for photo.png.']);
   assert.equal(ctx.error, '');

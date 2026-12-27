@@ -203,7 +203,7 @@ export default Vue.extend({
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        URL.revokeObjectURL(objectUrl);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
         this.notify('Download started for ' + this.selectedAsset.name + '.');
       } catch (failure) {
         this.error = failure instanceof Error ? failure.message : 'The asset could not be downloaded.';
