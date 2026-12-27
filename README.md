@@ -436,9 +436,17 @@ This project is particularly useful for studying:
 9. Frontend authorization models
 10. Migration and modernization strategies for large web applications
 
+## Contributing and community
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. The guide covers the root test suite, per-microfrontend builds, the unified Vercel preparation script, and the project's manual deployment approach.
+
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Security policy](SECURITY.md)
+- [Support](SUPPORT.md)
+
 ## License
 
-No explicit open-source license is currently defined for this repository. Unless a license is added, standard copyright restrictions apply to the repository contents.
+This project is licensed under the [MIT License](LICENSE).
 
 
 ## Media library integration contract
