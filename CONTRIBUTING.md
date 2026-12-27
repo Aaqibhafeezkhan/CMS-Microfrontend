@@ -40,7 +40,7 @@ The script installs the four microfrontend applications and the root shell, buil
 ## Architecture and data boundaries
 
 - Keep framework-specific implementation inside the relevant microfrontend.
-- Use the shared platform contracts for cross-MFE events and storage. Update the contract documentation and tests when an event or payload changes.
+- Use the shared platform contracts for cross-MFE events, storage, and module interactions. Update the contract documentation and tests when an event or payload changes.
 - Preserve stable identifiers such as `articleId`, `commentId`, and `assetId`.
 - Treat browser localStorage and IndexedDB as demo persistence, not a server-side database.
 - Authentication and role checks run in the browser and are not a production security boundary.
@@ -61,7 +61,9 @@ Do not include credentials, private workspace data, or unredacted browser storag
 
 ## GitHub Actions
 
-This repository does not use GitHub Actions. Do not add an Actions workflow as part of an ordinary code or documentation change. The documented build and deployment steps are run manually.
+The repository includes one manual-only workflow at `.github/workflows/manual-build.yml`. Start it from the repository's Actions tab using **Run workflow**. It uses Node.js 22, runs the root `npm test` suite, executes `node scripts/build-vercel.js`, and uploads the prepared `cms-root-orchestration/dist` directory as a short-lived build artifact.
+
+The workflow is triggered only by `workflow_dispatch`. It does not run on pushes, pull requests, schedules, or merges to `main`. It validates and prepares the unified Vercel output; it does not deploy to Vercel. Production deployment remains separate from this GitHub Actions workflow.
 
 ## Community policies
 
