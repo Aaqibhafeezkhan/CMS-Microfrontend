@@ -54,6 +54,14 @@
     if (name.indexOf('media:') === 0 && !hasIdentifier(detail, ['assetId', 'id'])) {
       return { valid: false, reason: 'Media events require a non-empty assetId or id.' };
     }
+    if (name === 'media:selected') {
+      if (detail.altText !== undefined && typeof detail.altText !== 'string') {
+        return { valid: false, reason: 'media:selected altText must be a string when provided.' };
+      }
+      if (detail.decorative !== undefined && typeof detail.decorative !== 'boolean') {
+        return { valid: false, reason: 'media:selected decorative must be a boolean when provided.' };
+      }
+    }
     if (name === 'auth:login' && (!isRecord(detail.user) || typeof detail.user.id !== 'string' || !detail.user.id.trim())) {
       return { valid: false, reason: 'Login events require a user with a stable id.' };
     }

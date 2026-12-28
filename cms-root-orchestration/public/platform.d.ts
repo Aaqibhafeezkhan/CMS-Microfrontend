@@ -16,7 +16,20 @@ export interface CmsEventDetail {
   assetId?: string;
   id?: string;
   status?: string;
+  /** Editorial alt text for a selected media asset. Optional for legacy payloads. */
+  altText?: string;
+  /** True when the selected media asset adds no information and uses an empty alt attribute. */
+  decorative?: boolean;
   [key: string]: unknown;
+}
+
+export interface CmsMediaSelectionDetail extends CmsEventDetail {
+  assetId: string;
+  reference: string;
+  name?: string;
+  type?: string;
+  altText?: string;
+  decorative?: boolean;
 }
 
 export type CmsCollectionStatus = 'ok' | 'missing' | 'malformed' | 'non-array' | 'unavailable' | 'invalid';

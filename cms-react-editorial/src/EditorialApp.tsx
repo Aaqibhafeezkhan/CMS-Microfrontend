@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { canPerformArticleTransition, isValidArticleTransition } from './article-workflow';
+import { coverImageAlt, normalizeCoverAlt, selectionCoverFields } from './media-alt';
 import { useEffect, useMemo, useState } from 'react';
 
 type Status = 'Draft' | 'Review' | 'Published' | 'Archived';
@@ -19,6 +20,8 @@ interface Article {
   body: string;
   excerpt: string;
   coverMediaReference: string;
+  coverMediaAlt: string;
+  coverMediaDecorative: boolean;
   author: string;
   createdAt: string;
   updatedAt: string;
@@ -35,6 +38,8 @@ interface EditorState {
   body: string;
   excerpt: string;
   coverMediaReference: string;
+  coverMediaAlt: string;
+  coverMediaDecorative: boolean;
   tags: string;
   categories: string;
 }
@@ -59,6 +64,8 @@ const emptyEditor: EditorState = {
   body: '',
   excerpt: '',
   coverMediaReference: '',
+  coverMediaAlt: '',
+  coverMediaDecorative: false,
   tags: '',
   categories: ''
 };
@@ -103,6 +110,7 @@ function normalizeArticle(raw: Partial<Article>, index: number): Article {
     body: raw.body || raw.excerpt || '',
     excerpt: raw.excerpt || raw.body?.slice(0, 180) || '',
     coverMediaReference: raw.coverMediaReference || '',
+    ...normalizeCoverAlt(raw),
     author: raw.author || 'Current User',
     createdAt: raw.createdAt || raw.updatedAt || now,
     updatedAt: raw.updatedAt || raw.date || now,
@@ -125,6 +133,8 @@ function readArticles(): Article[] {
       body: 'Architectural patterns for modern web applications.',
       excerpt: 'Architectural patterns for modern web applications.',
       coverMediaReference: '',
+      coverMediaAlt: '',
+      coverMediaDecorative: false,
       author: 'Admin',
       createdAt: '2026-04-10T09:00:00.000Z',
       updatedAt: '2026-04-10T09:00:00.000Z',
@@ -223,7 +233,7 @@ export function EditorialApp(): React.ReactElement {
   }, []);
 
   useEffect(() => {
-    const applySelection=(selection:any)=>{if(!selection||typeof selection.reference!=='string'||!selection.reference)return;setPendingMediaSelection(selection);setEditor(current=>({...current,coverMediaReference:selection.reference}));setMessage('Cover image selected: '+(selection.name||'Media asset')+'.');setError('');localStorage.removeItem(MEDIA_SELECTION_KEY);};
+    const applySelection=(selection:any)=>{if(!selection||typeof selection.reference!=='string'||!selection.reference)return;setPendingMediaSelection(selection);setEditor(current=>({...current,coverMediaReference:selection.reference,...selectionCoverFields(selection)}));setMessage('Cover image selected: '+(selection.name||'Media asset')+'.');setError('');localStorage.removeItem(MEDIA_SELECTION_KEY);};
     const onMediaSelected=(event:Event)=>applySelection((event as CustomEvent).detail||readMediaSelection());
     const onStorage=(event:StorageEvent)=>{if(event.key===MEDIA_SELECTION_KEY)applySelection(readMediaSelection());};
     window.addEventListener('media:selected',onMediaSelected);window.addEventListener('storage',onStorage);applySelection(readMediaSelection());
@@ -279,13 +289,14 @@ export function EditorialApp(): React.ReactElement {
     body: article.body,
     excerpt: article.excerpt,
     coverMediaReference: article.coverMediaReference,
+    ...normalizeCoverAlt(article),
     tags: article.tags.join(', '),
     categories: article.categories.join(', ')
   });
 
   const openEditor = (article?: Article) => {
     const next = article ? toEditorState(article) : emptyEditor;
-    const selected = pendingMediaSelection?.reference ? { ...next, coverMediaReference: pendingMediaSelection.reference } : next;
+    const selected = pendingMediaSelection?.reference ? { ...next, coverMediaReference: pendingMediaSelection.reference, ...selectionCoverFields(pendingMediaSelection) } : next;
     setActiveArticle(article || null);
     setEditor(selected);
     setOriginalEditor(next);
@@ -332,6 +343,8 @@ export function EditorialApp(): React.ReactElement {
         body: editor.body,
         excerpt: editor.excerpt.trim() || editor.body.slice(0, 180),
         coverMediaReference: editor.coverMediaReference.trim(),
+        coverMediaAlt: editor.coverMediaDecorative ? '' : editor.coverMediaAlt.trim(),
+        coverMediaDecorative: editor.coverMediaDecorative,
         tags: parseList(editor.tags),
         categories: parseList(editor.categories),
         updatedAt: now,
@@ -353,6 +366,8 @@ export function EditorialApp(): React.ReactElement {
         body: editor.body,
         excerpt: editor.excerpt.trim() || editor.body.slice(0, 180),
         coverMediaReference: editor.coverMediaReference.trim(),
+        coverMediaAlt: editor.coverMediaDecorative ? '' : editor.coverMediaAlt.trim(),
+        coverMediaDecorative: editor.coverMediaDecorative,
         author: session.name,
         createdAt: now,
         updatedAt: now,
@@ -517,7 +532,7 @@ export function EditorialApp(): React.ReactElement {
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}><span className="status-badge" style={{ background: '#eef2ff' }}>{activeArticle.status}</span><button onClick={() => setView('list')}>Back to articles</button></div>
           <h1 style={{ fontSize: '2.4rem', marginBottom: '.5rem' }}>{activeArticle.title}</h1>
           <p style={{ color: 'var(--text-muted)' }}>{activeArticle.excerpt}</p>
-          {activeArticle.coverMediaReference && <div style={{ margin: '1.5rem 0' }}><img src={mediaId(activeArticle.coverMediaReference) ? coverMediaPreview : activeArticle.coverMediaReference} alt={activeArticle.title} style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'cover', borderRadius: '12px' }} /></div>}
+          {activeArticle.coverMediaReference && <div style={{ margin: '1.5rem 0' }}><img src={mediaId(activeArticle.coverMediaReference) ? coverMediaPreview : activeArticle.coverMediaReference} alt={coverImageAlt(activeArticle, activeArticle.title)} aria-hidden={activeArticle.coverMediaDecorative || undefined} style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'cover', borderRadius: '12px' }} /></div>}
           <div className="preview-body">{activeArticle.body}</div>
           <hr style={{ margin: '2rem 0', border: 0, borderTop: '1px solid var(--border)' }} />
           <div style={{ color: 'var(--text-muted)', fontSize: '.85rem' }}>/{activeArticle.slug} · {activeArticle.author} · v{activeArticle.revision} · {new Date(activeArticle.updatedAt).toLocaleString()}</div>
@@ -530,13 +545,13 @@ export function EditorialApp(): React.ReactElement {
             <label>Title<input value={editor.title} onChange={event => setEditor({ ...editor, title: event.target.value })} placeholder="Article title" /></label>
             <label>Slug<input value={editor.slug} onChange={event => setEditor({ ...editor, slug: event.target.value })} placeholder="article-slug" /></label>
             <label>Excerpt<input value={editor.excerpt} onChange={event => setEditor({ ...editor, excerpt: event.target.value })} placeholder="Short summary" /></label>
-            <label>Cover media reference<input value={editor.coverMediaReference} onChange={event => setEditor({ ...editor, coverMediaReference: event.target.value })} placeholder="Choose an asset or paste an image URL" /><button type="button" onClick={() => window.open("/cms-root-orchestration/media", "_blank", "noopener,noreferrer")}>Open Media Library</button>{coverMediaPreview && <img src={coverMediaPreview} alt="Selected cover preview" style={{ maxWidth: "100%", maxHeight: "160px", objectFit: "cover", borderRadius: "8px" }} />}</label>
+            <label>Cover media reference<input value={editor.coverMediaReference} onChange={event => setEditor({ ...editor, coverMediaReference: event.target.value, coverMediaAlt: '', coverMediaDecorative: false })} placeholder="Choose an asset or paste an image URL" /><button type="button" onClick={() => window.open("/cms-root-orchestration/media", "_blank", "noopener,noreferrer")}>Open Media Library</button>{coverMediaPreview && <img src={coverMediaPreview} alt={coverImageAlt(editor, 'Selected cover preview')} aria-hidden={editor.coverMediaDecorative || undefined} style={{ maxWidth: "100%", maxHeight: "160px", objectFit: "cover", borderRadius: "8px" }} />}</label>
             <label>Tags<input value={editor.tags} onChange={event => setEditor({ ...editor, tags: event.target.value })} placeholder="cms, architecture" /></label>
             <label>Categories<input value={editor.categories} onChange={event => setEditor({ ...editor, categories: event.target.value })} placeholder="Engineering, Product" /></label>
           </div>
           <label style={{ marginTop: '1rem' }}>Body content<textarea value={editor.body} onChange={event => setEditor({ ...editor, body: event.target.value })} placeholder="Write the article…" /></label>
           <div className="editor-actions" style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', marginTop: '1.25rem' }}>
-            <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}><button onClick={saveDraft} disabled={!can(role, activeArticle ? 'edit' : 'create')}>Save draft</button>{activeArticle && activeArticle.status === 'Draft' && <button onClick={() => { const saved = saveDraft(); if (saved) transition('Review', saved); }}>Submit for review</button>}<button onClick={() => activeArticle ? openPreview({ ...activeArticle, ...{ title: editor.title, body: editor.body, excerpt: editor.excerpt, slug: editor.slug || slugify(editor.title), tags: parseList(editor.tags), categories: parseList(editor.categories), coverMediaReference: editor.coverMediaReference } }) : setError('Save the draft before previewing it.')}>Preview</button></div>
+            <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}><button onClick={saveDraft} disabled={!can(role, activeArticle ? 'edit' : 'create')}>Save draft</button>{activeArticle && activeArticle.status === 'Draft' && <button onClick={() => { const saved = saveDraft(); if (saved) transition('Review', saved); }}>Submit for review</button>}<button onClick={() => activeArticle ? openPreview({ ...activeArticle, ...{ title: editor.title, body: editor.body, excerpt: editor.excerpt, slug: editor.slug || slugify(editor.title), tags: parseList(editor.tags), categories: parseList(editor.categories), coverMediaReference: editor.coverMediaReference, coverMediaAlt: editor.coverMediaAlt, coverMediaDecorative: editor.coverMediaDecorative } }) : setError('Save the draft before previewing it.')}>Preview</button></div>
             <button className="primary-action" onClick={saveDraft} disabled={!can(role, activeArticle ? 'edit' : 'create')}>Save changes</button>
           </div>
         </section>
