@@ -8,7 +8,25 @@
     <section v-else-if="filteredAssets.length" :class="['asset-container', viewMode]"><article v-for="asset in filteredAssets" :key="asset.id" class="asset-card"><button class="asset-preview" type="button" :aria-label="`Preview ${asset.name}`" @click="openDetails(asset)"><img :src="previewUrls[asset.id] || asset.url" :alt="asset.altText || asset.name" @error="markPreviewError(asset.id)"><span v-if="asset.previewError" class="preview-fallback">Preview unavailable</span></button><div class="asset-info"><button class="asset-name" type="button" @click="openDetails(asset)">{{ asset.name }}</button><p>{{ formatBytes(asset.bytes) }} · {{ asset.width && asset.height ? `${asset.width} × ${asset.height}` : 'Image' }}</p><div class="tags" v-if="asset.tags.length"><span v-for="tag in asset.tags.slice(0, 3)" :key="tag">#{{ tag }}</span><span v-if="asset.tags.length > 3">+{{ asset.tags.length - 3 }}</span></div><div class="card-actions"><button type="button" @click="openDetails(asset)">Details</button><button type="button" @click="selectAsset(asset)">Use asset</button></div></div></article></section>
     <section v-else class="empty-state"><div class="empty-icon">▧</div><h3>{{ assets.length ? 'No matching assets' : 'Your media library is empty' }}</h3><p>{{ assets.length ? 'Try a different search or filter.' : 'Upload an image to start building the library.' }}</p><button v-if="assets.length" class="secondary" type="button" @click="clearFilters">Clear filters</button><button v-else class="primary" type="button" :disabled="!canManageMedia" @click="openFilePicker">Upload your first asset</button></section>
     <div v-if="selectedAsset" class="modal-backdrop" role="presentation" @click.self="closeDetails"><aside class="details-panel" role="dialog" aria-modal="true" aria-labelledby="asset-details-title"><div class="panel-header"><div><p class="eyebrow">Asset details</p><h3 id="asset-details-title">{{ selectedAsset.name }}</h3></div><button class="icon-button" type="button" aria-label="Close details" @click="closeDetails">×</button></div><div class="large-preview"><img :src="previewUrls[selectedAsset.id] || selectedAsset.url" :alt="selectedAsset.altText || selectedAsset.name"></div><div class="metadata-grid"><div><span>Type</span><strong>{{ selectedAsset.type }}</strong></div><div><span>Size</span><strong>{{ formatBytes(selectedAsset.bytes) }}</strong></div><div><span>Dimensions</span><strong>{{ selectedAsset.width && selectedAsset.height ? `${selectedAsset.width} × ${selectedAsset.height}` : 'Unavailable' }}</strong></div><div><span>Uploaded</span><strong>{{ formatDate(selectedAsset.uploadedAt) }}</strong></div><div><span>Uploader</span><strong>{{ selectedAsset.uploader }}</strong></div></div><form class="metadata-form" @submit.prevent="saveMetadata"><label>Alt text<input v-model.trim="draftAltText" maxlength="180" placeholder="Describe the image"></label><label>Tags<input v-model="draftTags" maxlength="300" placeholder="e.g. product, homepage, team"></label><label>Reference<input :value="selectedAsset.url" readonly @focus="selectInput"></label><div class="panel-actions"><button v-if="canDownloadSelectedAsset" class="secondary" type="button" @click="downloadAsset">Download</button><button class="secondary" type="button" @click="copyReference">Copy reference</button><button class="secondary" type="button" @click="selectAsset(selectedAsset)">Use asset</button><button class="primary" type="submit" :disabled="!canManageMedia">Save metadata</button></div><button class="danger" type="button" :disabled="!canManageMedia" @click="requestDelete(selectedAsset)">Delete asset</button></form></aside></div>
-    <div v-if="confirmDelete" class="modal-backdrop"><div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title"><p class="eyebrow">Destructive action</p><h3 id="delete-title">Delete {{ confirmDelete.name }}?</h3><p>This removes the asset from this browser's media library. Articles that already reference its URL will not be modified.</p><div class="panel-actions"><button class="secondary" type="button" @click="confirmDelete = null">Cancel</button><button class="danger solid" type="button" @click="deleteAsset">Delete asset</button></div></div></div>
+    <div v-if="confirmDelete" class="modal-backdrop">
+      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-description">
+        <p class="eyebrow">Destructive action</p>
+        <h3 id="delete-title">Delete {{ confirmDelete.name }}?</h3>
+        <p id="delete-description">This removes the asset from this browser's media library. Articles that already reference its URL will not be modified.</p>
+        <div v-if="deleteReferences.length" class="delete-references">
+          <p role="alert"><strong>{{ deleteReferences.length === 1 ? '1 saved article references this asset.' : deleteReferences.length + ' saved articles reference this asset.' }}</strong> Deleting it leaves {{ deleteReferences.length === 1 ? 'that article' : 'those articles' }} without the cover image.</p>
+          <ul>
+            <li v-for="article in deleteReferences" :key="article.id"><strong>{{ article.title }}</strong> <code>{{ article.id }}</code></li>
+          </ul>
+          <label class="checkbox-field"><input v-model="confirmDeleteReferencesAcknowledged" type="checkbox"> I understand {{ deleteReferences.length === 1 ? 'this article' : 'these articles' }} will show a missing-cover fallback.</label>
+        </div>
+        <p v-else-if="deleteReferencesUnreadable" class="delete-warning" role="alert">Saved articles could not be checked for references to this asset.</p>
+        <div class="panel-actions">
+          <button class="secondary" type="button" @click="cancelDelete">Cancel</button>
+          <button class="danger solid" type="button" :disabled="!canConfirmDelete" @click="deleteAsset">{{ deleteReferences.length ? 'Delete anyway' : 'Delete asset' }}</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 <script lang="ts">
@@ -80,6 +98,36 @@ async function removeMediaBlob(id: string): Promise<void> {
   }
 }
 function mediaAssetId(reference:string):string|null{return reference.startsWith('media://')?reference.slice(8):null;}
+const ARTICLES_KEY = 'cms_articles';
+function readStoredArticles(storage: any = localStorage): any {
+  let raw: string | null;
+  try { raw = storage.getItem(ARTICLES_KEY); } catch { return { articles: [], unreadable: true }; }
+  if (raw === null) return { articles: [], unreadable: false };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { articles: [], unreadable: true };
+    const articles = parsed
+      .filter((item: any) => item && typeof item === 'object')
+      .map((item: any, index: number) => ({
+        id: String(item.id || `article-migrated-${index}`),
+        title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Untitled article',
+        coverMediaReference: typeof item.coverMediaReference === 'string' ? item.coverMediaReference.trim() : ''
+      }));
+    return { articles, unreadable: false };
+  } catch { return { articles: [], unreadable: true }; }
+}
+function findArticleReferences(asset: Asset, storage: any = localStorage): any {
+  const references = new Set<string>();
+  if (asset.url && asset.url.trim()) references.add(asset.url.trim());
+  if (asset.id) references.add(`media://${asset.id}`);
+  const stored = readStoredArticles(storage);
+  return {
+    articles: stored.articles
+      .filter((article: any) => article.coverMediaReference && references.has(article.coverMediaReference))
+      .map((article: any) => ({ id: article.id, title: article.title })),
+    unreadable: stored.unreadable
+  };
+}
 
 function createId(): string { return `media-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }
 function getUploader(): string { try { const session = JSON.parse(localStorage.getItem(SESSION_KEY) || '{}'); return session.user?.name || session.user?.email || session.name || 'Current User'; } catch { return 'Current User'; } }
@@ -104,7 +152,7 @@ function readAssets(): Asset[] {
 function emitMediaEvent(name: string, asset: Asset): void { window.dispatchEvent(new CustomEvent(name, { detail: { assetId: asset.id, name: asset.name, actor: getUploader(), url: asset.url, reference: asset.url, type: asset.type, size: asset.bytes, width: asset.width, height: asset.height, uploader: asset.uploader, uploadedAt: asset.uploadedAt, tags: asset.tags, altText: asset.altText, source: 'cms-vue-media' } })); }
 export default Vue.extend({
   name: 'MediaApp',
-  data() { return { assets: [] as Asset[], previewUrls: {} as Record<string, string>, assetSyncVersion: 0, loading: true, error: '', notice: '', search: '', typeFilter: 'all', sortBy: 'newest', viewMode: 'grid', selectedAsset: null as Asset | null, confirmDelete: null as Asset | null, draftAltText: '', draftTags: '', sessionRole: 'Guest' }; },
+  data() { return { assets: [] as Asset[], previewUrls: {} as Record<string, string>, assetSyncVersion: 0, loading: true, error: '', notice: '', search: '', typeFilter: 'all', sortBy: 'newest', viewMode: 'grid', selectedAsset: null as Asset | null, confirmDelete: null as Asset | null, deleteReferences: [] as Array<{ id: string; title: string }>, deleteReferencesUnreadable: false, confirmDeleteReferencesAcknowledged: false, draftAltText: '', draftTags: '', sessionRole: 'Guest' }; },
   computed: {
     filteredAssets(): Asset[] { const query = this.search.toLowerCase(); return this.assets.filter((asset: Asset) => { const haystack = [asset.name, asset.altText, asset.uploader, ...asset.tags].join(' ').toLowerCase(); return (!query || haystack.includes(query)) && (this.typeFilter === 'all' || asset.type.startsWith(`${this.typeFilter}/`)); }).sort((a: Asset, b: Asset) => { if (this.sortBy === 'name') return a.name.localeCompare(b.name); if (this.sortBy === 'size') return b.bytes - a.bytes; const comparison = new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(); return this.sortBy === 'oldest' ? -comparison : comparison; }); },
     imageCount(): number { return this.assets.filter((asset: Asset) => asset.type.startsWith('image/')).length; },
@@ -112,7 +160,8 @@ export default Vue.extend({
     totalBytes(): number { return this.assets.reduce((total: number, asset: Asset) => total + asset.bytes, 0); },
     hasFilters(): boolean { return Boolean(this.search || this.typeFilter !== 'all' || this.sortBy !== 'newest'); },
     canManageMedia(): boolean { return this.sessionRole === 'Administrator' || this.sessionRole === 'Editor'; },
-    canDownloadSelectedAsset(): boolean { return Boolean(this.selectedAsset && mediaAssetId(this.selectedAsset.url)); }
+    canDownloadSelectedAsset(): boolean { return Boolean(this.selectedAsset && mediaAssetId(this.selectedAsset.url)); },
+    canConfirmDelete(): boolean { return Boolean(this.confirmDelete) && (this.deleteReferences.length === 0 || this.confirmDeleteReferencesAcknowledged); }
   },
   mounted() {
     const vm = this as any;
@@ -279,12 +328,52 @@ export default Vue.extend({
       window.dispatchEvent(new CustomEvent('media:selected',{detail}));
       this.notify(asset.name+' selected. Return to the editorial editor to apply it.');
     },
-    requestDelete(asset: Asset): void { if (!this.canManageMedia) { this.error = 'Only Editors and Administrators can delete media.'; return; } this.confirmDelete = asset; }, async deleteAsset():Promise<void>{if(!this.confirmDelete)return;if(!this.canManageMedia){this.error='Only Editors and Administrators can delete media.';this.confirmDelete=null;return;}const asset=this.confirmDelete;const previous=this.assets;this.assets=this.assets.filter((item:Asset)=>item.id!==asset.id);if(!this.saveAssets()){this.assets=previous;return;}const id=mediaAssetId(asset.url);try{if(id)await removeMediaBlob(id);}catch{this.assets=previous;this.saveAssets();this.error='The asset could not be removed from media storage.';return;}if(this.previewUrls[asset.id]){URL.revokeObjectURL(this.previewUrls[asset.id]);this.$delete(this.previewUrls,asset.id);}emitMediaEvent('media:deleted',asset);if(this.selectedAsset?.id===asset.id)this.selectedAsset=null;this.confirmDelete=null;this.notify('Asset deleted.');},
+    requestDelete(asset: Asset): void {
+      if (!this.canManageMedia) { this.error = 'Only Editors and Administrators can delete media.'; return; }
+      this.error = '';
+      const references = findArticleReferences(asset);
+      this.deleteReferences = references.articles;
+      this.deleteReferencesUnreadable = references.unreadable;
+      this.confirmDeleteReferencesAcknowledged = false;
+      this.confirmDelete = asset;
+    },
+    cancelDelete(): void {
+      this.confirmDelete = null;
+      this.deleteReferences = [];
+      this.deleteReferencesUnreadable = false;
+      this.confirmDeleteReferencesAcknowledged = false;
+    },
+    async deleteAsset(): Promise<void> {
+      if (!this.confirmDelete) return;
+      if (!this.canManageMedia) { this.error = 'Only Editors and Administrators can delete media.'; this.cancelDelete(); return; }
+      if (this.deleteReferences.length > 0 && !this.confirmDeleteReferencesAcknowledged) {
+        this.error = 'Confirm that the articles referencing this asset will show a missing cover before deleting it.';
+        return;
+      }
+      const asset = this.confirmDelete;
+      const previous = this.assets;
+      this.assets = this.assets.filter((item: Asset) => item.id !== asset.id);
+      if (!this.saveAssets()) { this.assets = previous; return; }
+      const id = mediaAssetId(asset.url);
+      try { if (id) await removeMediaBlob(id); }
+      catch {
+        this.assets = previous; this.saveAssets();
+        this.error = 'The asset could not be removed from media storage.';
+        return;
+      }
+      if (this.previewUrls[asset.id]) { URL.revokeObjectURL(this.previewUrls[asset.id]); this.$delete(this.previewUrls, asset.id); }
+      emitMediaEvent('media:deleted', asset);
+      if (this.selectedAsset?.id === asset.id) this.selectedAsset = null;
+      this.cancelDelete();
+      this.error = '';
+      this.notify('Asset deleted.');
+    },
     markPreviewError(id: string): void { this.assets = this.assets.map((asset: Asset) => asset.id === id ? { ...asset, previewError: true } : asset); }
   }
 });
 </script>
 <style scoped>
 .media-app{color:var(--primary)}.page-header{display:flex;justify-content:space-between;align-items:flex-end;gap:2rem;margin-bottom:2rem;border-bottom:1px solid var(--border);padding-bottom:2rem}.eyebrow{margin:0 0 .35rem;color:var(--text-muted);font-size:.72rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase}h2{margin:0;font-size:2.35rem;line-height:1.05;font-weight:900;letter-spacing:-.04em}.subtitle{margin:.65rem 0 0;color:var(--text-muted);font-weight:500}.header-actions,.panel-actions,.card-actions{display:flex;gap:.65rem;align-items:center;flex-wrap:wrap}button,input,select{font:inherit}button{cursor:pointer}.primary,.secondary,.danger,.text-button{border-radius:10px;padding:.72rem 1rem;font-weight:800;transition:.2s ease}.primary{border:0;color:white;background:var(--primary-gradient);box-shadow:var(--shadow-sm)}.secondary{border:1px solid var(--border);background:white;color:var(--primary)}.danger{border:1px solid #fecdd3;background:#fff1f2;color:#be123c}.danger.solid{background:#be123c;border-color:#be123c;color:white}.text-button{border:0;background:transparent;color:var(--primary)}.primary:hover,.secondary:hover,.danger:hover{transform:translateY(-1px)}.hidden-input{display:none}.notice{margin-bottom:1rem;border-radius:10px;padding:.8rem 1rem;font-weight:700}.notice.success{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}.notice.error{background:#fff1f2;color:#be123c;border:1px solid #fecdd3}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-bottom:1.5rem}.stat-card{padding:1.1rem 1.25rem;border:1px solid var(--border);border-radius:14px;background:white;box-shadow:var(--shadow-sm)}.stat-card span{display:block;color:var(--text-muted);font-size:.78rem;font-weight:700}.stat-card strong{display:block;margin-top:.3rem;font-size:1.55rem}.toolbar{display:grid;grid-template-columns:1fr 180px 180px auto;gap:.75rem;margin-bottom:1.5rem}.toolbar input,.toolbar select,.metadata-form input{width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:10px;background:white;padding:.72rem .85rem;color:var(--primary);outline:none}.toolbar input:focus,.toolbar select:focus,.metadata-form input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(79,70,229,.1)}.asset-container.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem}.asset-container.list{display:grid;gap:.75rem}.asset-card{overflow:hidden;border:1px solid var(--border);border-radius:14px;background:white;box-shadow:var(--shadow-sm)}.asset-container.list .asset-card{display:grid;grid-template-columns:140px 1fr}.asset-preview{position:relative;display:block;width:100%;aspect-ratio:4/3;padding:0;border:0;background:#f8fafc;overflow:hidden}.asset-container.list .asset-preview{aspect-ratio:1}.asset-preview img{width:100%;height:100%;object-fit:cover;display:block}.preview-fallback{position:absolute;inset:0;display:grid;place-items:center;color:var(--text-muted);font-size:.8rem}.asset-info{padding:1rem}.asset-name{display:block;max-width:100%;overflow:hidden;border:0;padding:0;background:transparent;color:var(--primary);text-align:left;text-overflow:ellipsis;white-space:nowrap;font-weight:850}.asset-info p{margin:.4rem 0;color:var(--text-muted);font-size:.78rem}.tags{display:flex;gap:.3rem;flex-wrap:wrap;min-height:1.35rem}.tags span{border-radius:999px;background:#eef2ff;color:#4338ca;padding:.18rem .45rem;font-size:.68rem;font-weight:700}.card-actions{margin-top:.8rem}.card-actions button{border:0;background:transparent;color:var(--primary);padding:0;font-size:.75rem;font-weight:800}.card-actions button+button{margin-left:auto}.empty-state,.state-card{display:grid;place-items:center;gap:.7rem;min-height:320px;padding:2rem;border:2px dashed var(--border);border-radius:14px;background:#fafafa;text-align:center}.empty-state h3,.state-card p{margin:0}.empty-state p{margin:0 0 .4rem;color:var(--text-muted)}.empty-icon{font-size:2.5rem}.spinner{width:28px;height:28px;border:3px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite}.modal-backdrop{position:fixed;z-index:100;inset:0;display:flex;justify-content:flex-end;background:rgba(15,23,42,.45)}.details-panel{width:min(520px,100%);height:100%;overflow-y:auto;box-sizing:border-box;padding:1.5rem;background:white;box-shadow:-12px 0 30px rgba(15,23,42,.15)}.panel-header{display:flex;justify-content:space-between;gap:1rem;margin-bottom:1rem}.panel-header h3,.confirm-dialog h3{margin:0;font-size:1.25rem;overflow-wrap:anywhere}.icon-button{width:36px;height:36px;border:1px solid var(--border);border-radius:9px;background:white;font-size:1.4rem}.large-preview{overflow:hidden;margin-bottom:1rem;border-radius:12px;background:#f8fafc}.large-preview img{display:block;width:100%;max-height:330px;object-fit:contain}.metadata-grid{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:1.25rem}.metadata-grid div{border:1px solid var(--border);border-radius:10px;padding:.75rem}.metadata-grid span{display:block;color:var(--text-muted);font-size:.68rem;font-weight:700}.metadata-grid strong{display:block;margin-top:.2rem;overflow-wrap:anywhere;font-size:.78rem}.metadata-form{display:grid;gap:1rem}.metadata-form label{display:grid;gap:.4rem;color:var(--primary);font-size:.78rem;font-weight:800}.metadata-form .panel-actions{justify-content:flex-end}.confirm-dialog{align-self:center;width:min(440px,calc(100% - 2rem));box-sizing:border-box;padding:1.5rem;border-radius:14px;background:white;box-shadow:var(--shadow-lg)}.confirm-dialog p:not(.eyebrow){color:var(--text-muted);line-height:1.55}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}@keyframes spin{to{transform:rotate(360deg)}}
+.delete-references{margin:.85rem 0;padding:.8rem;border:1px solid #fecdd3;border-radius:10px;background:#fff1f2;color:#9f1239;font-size:.8rem;line-height:1.5}.delete-references p{margin:0 0 .35rem}.delete-references ul{margin:.35rem 0 .6rem;padding-left:1.1rem}.delete-references li{margin:.2rem 0}.delete-references code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;overflow-wrap:anywhere}.delete-references .checkbox-field{display:flex;align-items:flex-start;gap:.5rem;font-weight:700;cursor:pointer}.delete-references .checkbox-field input{width:auto;margin-top:.2rem}.delete-warning{margin:.5rem 0 0;color:#9f1239;font-weight:700;font-size:.78rem}.danger.solid:disabled{opacity:.5;cursor:not-allowed;transform:none}
 @media(max-width:900px){.stats{grid-template-columns:repeat(2,1fr)}.toolbar{grid-template-columns:1fr 1fr}.search-field{grid-column:1/-1}}@media(max-width:650px){.page-header{align-items:flex-start;flex-direction:column}h2{font-size:1.8rem}.header-actions{width:100%}.header-actions button{flex:1}.toolbar{grid-template-columns:1fr}.search-field{grid-column:auto}.asset-container.list .asset-card{grid-template-columns:100px 1fr}.metadata-grid{grid-template-columns:1fr}}
 </style>

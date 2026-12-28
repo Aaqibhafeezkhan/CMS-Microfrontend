@@ -457,6 +457,8 @@ Selecting **Use asset** writes the selection to `cms_media_selection` and dispat
 
 The media module emits `media:uploaded`, `media:updated`, and `media:deleted` with stable `assetId` and `reference`. Upload success is emitted only after both binary and metadata persistence succeed.
 
+Before deleting an asset, Media checks `cms_articles` for the asset's stable `media://<assetId>` reference (or its stored URL). When saved articles reference it, the confirmation lists their titles and stable IDs and the destructive button stays disabled until the editor acknowledges the warning; Cancel leaves metadata, articles and IndexedDB untouched. After a confirmed deletion, Editorial shows a missing-cover fallback instead of a broken image.
+
 
 ## Shared platform contracts
 

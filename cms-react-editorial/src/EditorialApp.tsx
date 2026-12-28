@@ -185,6 +185,7 @@ export function EditorialApp(): React.ReactElement {
   const [role, setRole] = useState('Contributor');
   const [confirmAction, setConfirmAction] = useState<(() => void) | null>(null);
   const [coverMediaPreview,setCoverMediaPreview]=useState('');
+  const [coverMediaMissing,setCoverMediaMissing]=useState(false);
   const [pendingMediaSelection,setPendingMediaSelection]=useState<any>(null);
 
   useEffect(() => {
@@ -229,7 +230,7 @@ export function EditorialApp(): React.ReactElement {
     window.addEventListener('media:selected',onMediaSelected);window.addEventListener('storage',onStorage);applySelection(readMediaSelection());
     return()=>{window.removeEventListener('media:selected',onMediaSelected);window.removeEventListener('storage',onStorage);};
   },[]);
-  useEffect(()=>{let objectUrl='';const reference=view==='preview'&&activeArticle?activeArticle.coverMediaReference:editor.coverMediaReference;const id=mediaId(reference);if(!id){setCoverMediaPreview(reference);return;}readMediaBlob(id).then(blob=>{if(blob){objectUrl=URL.createObjectURL(blob);setCoverMediaPreview(objectUrl);}else setCoverMediaPreview('');}).catch(()=>setCoverMediaPreview(''));return()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);};},[editor.coverMediaReference,view,activeArticle?.coverMediaReference]);
+  useEffect(()=>{let objectUrl='';const reference=view==='preview'&&activeArticle?activeArticle.coverMediaReference:editor.coverMediaReference;const id=mediaId(reference);setCoverMediaMissing(false);if(!id){setCoverMediaPreview(reference);return;}readMediaBlob(id).then(blob=>{if(blob){objectUrl=URL.createObjectURL(blob);setCoverMediaPreview(objectUrl);}else{setCoverMediaPreview('');setCoverMediaMissing(true);}}).catch(()=>{setCoverMediaPreview('');setCoverMediaMissing(true);});return()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);};},[editor.coverMediaReference,view,activeArticle?.coverMediaReference]);
 
   useEffect(() => {
     if (view !== 'editor') return;
@@ -517,7 +518,7 @@ export function EditorialApp(): React.ReactElement {
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}><span className="status-badge" style={{ background: '#eef2ff' }}>{activeArticle.status}</span><button onClick={() => setView('list')}>Back to articles</button></div>
           <h1 style={{ fontSize: '2.4rem', marginBottom: '.5rem' }}>{activeArticle.title}</h1>
           <p style={{ color: 'var(--text-muted)' }}>{activeArticle.excerpt}</p>
-          {activeArticle.coverMediaReference && <div style={{ margin: '1.5rem 0' }}><img src={mediaId(activeArticle.coverMediaReference) ? coverMediaPreview : activeArticle.coverMediaReference} alt={activeArticle.title} style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'cover', borderRadius: '12px' }} /></div>}
+          {activeArticle.coverMediaReference && <div style={{ margin: '1.5rem 0' }}>{mediaId(activeArticle.coverMediaReference) && !coverMediaPreview ? (coverMediaMissing ? <div className="cover-missing" role="status" style={{ padding: '1.25rem', border: '1px dashed var(--border)', borderRadius: '12px', color: 'var(--text-muted)' }}>Cover image is no longer available. The media asset may have been deleted.</div> : null) : <img src={mediaId(activeArticle.coverMediaReference) ? coverMediaPreview : activeArticle.coverMediaReference} alt={activeArticle.title} style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'cover', borderRadius: '12px' }} />}</div>}
           <div className="preview-body">{activeArticle.body}</div>
           <hr style={{ margin: '2rem 0', border: 0, borderTop: '1px solid var(--border)' }} />
           <div style={{ color: 'var(--text-muted)', fontSize: '.85rem' }}>/{activeArticle.slug} · {activeArticle.author} · v{activeArticle.revision} · {new Date(activeArticle.updatedAt).toLocaleString()}</div>
@@ -530,7 +531,7 @@ export function EditorialApp(): React.ReactElement {
             <label>Title<input value={editor.title} onChange={event => setEditor({ ...editor, title: event.target.value })} placeholder="Article title" /></label>
             <label>Slug<input value={editor.slug} onChange={event => setEditor({ ...editor, slug: event.target.value })} placeholder="article-slug" /></label>
             <label>Excerpt<input value={editor.excerpt} onChange={event => setEditor({ ...editor, excerpt: event.target.value })} placeholder="Short summary" /></label>
-            <label>Cover media reference<input value={editor.coverMediaReference} onChange={event => setEditor({ ...editor, coverMediaReference: event.target.value })} placeholder="Choose an asset or paste an image URL" /><button type="button" onClick={() => window.open("/cms-root-orchestration/media", "_blank", "noopener,noreferrer")}>Open Media Library</button>{coverMediaPreview && <img src={coverMediaPreview} alt="Selected cover preview" style={{ maxWidth: "100%", maxHeight: "160px", objectFit: "cover", borderRadius: "8px" }} />}</label>
+            <label>Cover media reference<input value={editor.coverMediaReference} onChange={event => setEditor({ ...editor, coverMediaReference: event.target.value })} placeholder="Choose an asset or paste an image URL" /><button type="button" onClick={() => window.open("/cms-root-orchestration/media", "_blank", "noopener,noreferrer")}>Open Media Library</button>{coverMediaPreview ? <img src={coverMediaPreview} alt="Selected cover preview" style={{ maxWidth: "100%", maxHeight: "160px", objectFit: "cover", borderRadius: "8px" }} /> : coverMediaMissing && editor.coverMediaReference.trim() ? <span className="cover-missing" role="status" style={{ display: 'block', padding: '.75rem', border: '1px dashed var(--border)', borderRadius: '8px', color: 'var(--text-muted)' }}>Cover image is no longer available. The media asset may have been deleted.</span> : null}</label>
             <label>Tags<input value={editor.tags} onChange={event => setEditor({ ...editor, tags: event.target.value })} placeholder="cms, architecture" /></label>
             <label>Categories<input value={editor.categories} onChange={event => setEditor({ ...editor, categories: event.target.value })} placeholder="Engineering, Product" /></label>
           </div>
