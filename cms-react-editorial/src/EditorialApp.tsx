@@ -195,6 +195,7 @@ export function EditorialApp(): React.ReactElement {
   const [role, setRole] = useState('Contributor');
   const [confirmAction, setConfirmAction] = useState<(() => void) | null>(null);
   const [coverMediaPreview,setCoverMediaPreview]=useState('');
+  const [coverMediaMissing,setCoverMediaMissing]=useState(false);
   const [pendingMediaSelection,setPendingMediaSelection]=useState<any>(null);
 
   useEffect(() => {
@@ -239,7 +240,7 @@ export function EditorialApp(): React.ReactElement {
     window.addEventListener('media:selected',onMediaSelected);window.addEventListener('storage',onStorage);applySelection(readMediaSelection());
     return()=>{window.removeEventListener('media:selected',onMediaSelected);window.removeEventListener('storage',onStorage);};
   },[]);
-  useEffect(()=>{let objectUrl='';const reference=view==='preview'&&activeArticle?activeArticle.coverMediaReference:editor.coverMediaReference;const id=mediaId(reference);if(!id){setCoverMediaPreview(reference);return;}readMediaBlob(id).then(blob=>{if(blob){objectUrl=URL.createObjectURL(blob);setCoverMediaPreview(objectUrl);}else setCoverMediaPreview('');}).catch(()=>setCoverMediaPreview(''));return()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);};},[editor.coverMediaReference,view,activeArticle?.coverMediaReference]);
+  useEffect(()=>{let objectUrl='';const reference=view==='preview'&&activeArticle?activeArticle.coverMediaReference:editor.coverMediaReference;const id=mediaId(reference);setCoverMediaMissing(false);if(!id){setCoverMediaPreview(reference);return;}readMediaBlob(id).then(blob=>{if(blob){objectUrl=URL.createObjectURL(blob);setCoverMediaPreview(objectUrl);}else{setCoverMediaPreview('');setCoverMediaMissing(true);}}).catch(()=>{setCoverMediaPreview('');setCoverMediaMissing(true);});return()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);};},[editor.coverMediaReference,view,activeArticle?.coverMediaReference]);
 
   useEffect(() => {
     if (view !== 'editor') return;

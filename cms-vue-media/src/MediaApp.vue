@@ -81,6 +81,36 @@ async function removeMediaBlob(id: string): Promise<void> {
   }
 }
 function mediaAssetId(reference:string):string|null{return reference.startsWith('media://')?reference.slice(8):null;}
+const ARTICLES_KEY = 'cms_articles';
+function readStoredArticles(storage: any = localStorage): any {
+  let raw: string | null;
+  try { raw = storage.getItem(ARTICLES_KEY); } catch { return { articles: [], unreadable: true }; }
+  if (raw === null) return { articles: [], unreadable: false };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { articles: [], unreadable: true };
+    const articles = parsed
+      .filter((item: any) => item && typeof item === 'object')
+      .map((item: any, index: number) => ({
+        id: String(item.id || `article-migrated-${index}`),
+        title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Untitled article',
+        coverMediaReference: typeof item.coverMediaReference === 'string' ? item.coverMediaReference.trim() : ''
+      }));
+    return { articles, unreadable: false };
+  } catch { return { articles: [], unreadable: true }; }
+}
+function findArticleReferences(asset: Asset, storage: any = localStorage): any {
+  const references = new Set<string>();
+  if (asset.url && asset.url.trim()) references.add(asset.url.trim());
+  if (asset.id) references.add(`media://${asset.id}`);
+  const stored = readStoredArticles(storage);
+  return {
+    articles: stored.articles
+      .filter((article: any) => article.coverMediaReference && references.has(article.coverMediaReference))
+      .map((article: any) => ({ id: article.id, title: article.title })),
+    unreadable: stored.unreadable
+  };
+}
 
 function createId(): string { return `media-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }
 function getUploader(): string { try { const session = JSON.parse(localStorage.getItem(SESSION_KEY) || '{}'); return session.user?.name || session.user?.email || session.name || 'Current User'; } catch { return 'Current User'; } }
@@ -113,7 +143,8 @@ export default Vue.extend({
     totalBytes(): number { return this.assets.reduce((total: number, asset: Asset) => total + asset.bytes, 0); },
     hasFilters(): boolean { return Boolean(this.search || this.typeFilter !== 'all' || this.sortBy !== 'newest'); },
     canManageMedia(): boolean { return this.sessionRole === 'Administrator' || this.sessionRole === 'Editor'; },
-    canDownloadSelectedAsset(): boolean { return Boolean(this.selectedAsset && mediaAssetId(this.selectedAsset.url)); }
+    canDownloadSelectedAsset(): boolean { return Boolean(this.selectedAsset && mediaAssetId(this.selectedAsset.url)); },
+    canConfirmDelete(): boolean { return Boolean(this.confirmDelete) && (this.deleteReferences.length === 0 || this.confirmDeleteReferencesAcknowledged); }
   },
   mounted() {
     const vm = this as any;
@@ -331,7 +362,46 @@ export default Vue.extend({
       this.altTextDecorative = false;
       this.altTextError = '';
     },
-    requestDelete(asset: Asset): void { if (!this.canManageMedia) { this.error = 'Only Editors and Administrators can delete media.'; return; } this.confirmDelete = asset; }, async deleteAsset():Promise<void>{if(!this.confirmDelete)return;if(!this.canManageMedia){this.error='Only Editors and Administrators can delete media.';this.confirmDelete=null;return;}const asset=this.confirmDelete;const previous=this.assets;this.assets=this.assets.filter((item:Asset)=>item.id!==asset.id);if(!this.saveAssets()){this.assets=previous;return;}const id=mediaAssetId(asset.url);try{if(id)await removeMediaBlob(id);}catch{this.assets=previous;this.saveAssets();this.error='The asset could not be removed from media storage.';return;}if(this.previewUrls[asset.id]){URL.revokeObjectURL(this.previewUrls[asset.id]);this.$delete(this.previewUrls,asset.id);}emitMediaEvent('media:deleted',asset);if(this.selectedAsset?.id===asset.id)this.selectedAsset=null;this.confirmDelete=null;this.notify('Asset deleted.');},
+    requestDelete(asset: Asset): void {
+      if (!this.canManageMedia) { this.error = 'Only Editors and Administrators can delete media.'; return; }
+      this.error = '';
+      const references = findArticleReferences(asset);
+      this.deleteReferences = references.articles;
+      this.deleteReferencesUnreadable = references.unreadable;
+      this.confirmDeleteReferencesAcknowledged = false;
+      this.confirmDelete = asset;
+    },
+    cancelDelete(): void {
+      this.confirmDelete = null;
+      this.deleteReferences = [];
+      this.deleteReferencesUnreadable = false;
+      this.confirmDeleteReferencesAcknowledged = false;
+    },
+    async deleteAsset(): Promise<void> {
+      if (!this.confirmDelete) return;
+      if (!this.canManageMedia) { this.error = 'Only Editors and Administrators can delete media.'; this.cancelDelete(); return; }
+      if (this.deleteReferences.length > 0 && !this.confirmDeleteReferencesAcknowledged) {
+        this.error = 'Confirm that the articles referencing this asset will show a missing cover before deleting it.';
+        return;
+      }
+      const asset = this.confirmDelete;
+      const previous = this.assets;
+      this.assets = this.assets.filter((item: Asset) => item.id !== asset.id);
+      if (!this.saveAssets()) { this.assets = previous; return; }
+      const id = mediaAssetId(asset.url);
+      try { if (id) await removeMediaBlob(id); }
+      catch {
+        this.assets = previous; this.saveAssets();
+        this.error = 'The asset could not be removed from media storage.';
+        return;
+      }
+      if (this.previewUrls[asset.id]) { URL.revokeObjectURL(this.previewUrls[asset.id]); this.$delete(this.previewUrls, asset.id); }
+      emitMediaEvent('media:deleted', asset);
+      if (this.selectedAsset?.id === asset.id) this.selectedAsset = null;
+      this.cancelDelete();
+      this.error = '';
+      this.notify('Asset deleted.');
+    },
     markPreviewError(id: string): void { this.assets = this.assets.map((asset: Asset) => asset.id === id ? { ...asset, previewError: true } : asset); }
   }
 });
