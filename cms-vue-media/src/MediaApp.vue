@@ -185,7 +185,7 @@ export default Vue.extend({
     },
     async refreshAssetsFromStorage(seedMissing = false): Promise<void> {
       const syncVersion = ++this.assetSyncVersion;
-      let nextAssets;
+      let nextAssets: Asset[];
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved === null && seedMissing) nextAssets = readAssets();
