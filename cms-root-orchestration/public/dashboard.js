@@ -30,5 +30,5 @@
   }
   function mount(){var landing=document.getElementById('landing-page');if(!landing||document.getElementById('cms-dashboard'))return;var dashboard=node('section','cms-dashboard');dashboard.id='cms-dashboard';landing.replaceChildren(dashboard);render();}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
-  ['storage','article:created','article:updated','article:status_changed','article:published','article:deleted','comment:created','comment:resolved','media:uploaded','media:updated','media:deleted','auth:login','auth:logout','cms:auth:login','cms:auth:logout'].forEach(function(name){window.addEventListener(name,render);});
+  ['storage','article:created','article:updated','article:status_changed','article:published','article:deleted','comment:created','comment:updated','comment:resolved','comment:deleted','media:uploaded','media:updated','media:deleted','auth:login','auth:logout','cms:auth:login','cms:auth:logout'].forEach(function(name){window.addEventListener(name,render);});
 })();

@@ -3,7 +3,7 @@
   if (root.CMSPlatform) return;
   var EVENT_NAMES = [
     'auth:login','auth:logout','article:created','article:updated','article:status_changed',
-    'article:published','article:deleted','comment:created','comment:resolved',
+    'article:published','article:deleted','comment:created','comment:updated','comment:resolved','comment:deleted',
     'media:uploaded','media:updated','media:selected','media:deleted'
   ];
   var STORAGE_KEYS = {
@@ -36,6 +36,9 @@
     }
     if (name.indexOf('comment:') === 0 && !hasIdentifier(detail, ['commentId', 'id'])) {
       return { valid: false, reason: 'Comment events require a non-empty commentId or id.' };
+    }
+    if ((name === 'comment:updated' || name === 'comment:deleted') && (!hasIdentifier(detail, ['commentId']) || !hasIdentifier(detail, ['articleId']))) {
+      return { valid: false, reason: 'Comment update and delete events require non-empty commentId and articleId.' };
     }
     if (name.indexOf('media:') === 0 && !hasIdentifier(detail, ['assetId', 'id'])) {
       return { valid: false, reason: 'Media events require a non-empty assetId or id.' };
