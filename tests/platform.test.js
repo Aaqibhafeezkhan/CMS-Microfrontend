@@ -60,6 +60,17 @@ test('accepts valid sessions and rejects expired or incomplete sessions', () => 
 });
 
 
+test('treats absent, malformed, and empty sessions as unauthenticated', () => {
+  const { window, values } = createPlatform();
+  assert.equal(window.CMSPlatform.getSession(), null);
+  values.set('cms_session', '{broken');
+  assert.equal(window.CMSPlatform.getSession(), null);
+  values.set('cms_session', 'null');
+  assert.equal(window.CMSPlatform.getSession(), null);
+  values.set('cms_session', JSON.stringify({ user: { id: 'user-1' }, expiresAt: Date.now() + 60000 }));
+  assert.equal(window.CMSPlatform.getSession(), null);
+});
+
 test('requires stable identifiers for every article, comment, and media event', () => {
   const { window } = createPlatform();
   [
