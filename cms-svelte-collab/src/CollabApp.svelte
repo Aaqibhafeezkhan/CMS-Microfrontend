@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
 
   type Role = 'Administrator' | 'Editor' | 'Contributor';
-  type ActivityType = 'article:created' | 'article:updated' | 'article:status_changed' | 'article:published' | 'article:deleted' | 'media:uploaded' | 'media:updated' | 'media:deleted' | 'comment:created' | 'comment:resolved' | 'auth:login' | 'auth:logout';
+  type ActivityType = 'article:created' | 'article:updated' | 'article:status_changed' | 'article:published' | 'article:deleted' | 'media:uploaded' | 'media:updated' | 'media:deleted' | 'comment:created' | 'comment:updated' | 'comment:resolved' | 'comment:deleted' | 'auth:login' | 'auth:logout';
 
   interface Article {
     id: string;
@@ -30,6 +30,7 @@
     articleId?: string;
     articleTitle?: string;
     assetId?: string;
+    commentId?: string;
     actor: string;
     timestamp: string;
     detail: string;
@@ -47,7 +48,7 @@
   const SESSION_KEY = 'cms_session';
   const ROLES: Role[] = ['Administrator', 'Editor', 'Contributor'];
   const USERS = ['Admin User', 'Editor User', 'Contributor User', 'Maya Chen', 'Alex Morgan'];
-  const EVENT_TYPES: ActivityType[] = ['article:created', 'article:updated', 'article:status_changed', 'article:published', 'article:deleted', 'media:uploaded', 'media:updated', 'media:deleted', 'comment:created', 'comment:resolved', 'auth:login', 'auth:logout'];
+  const EVENT_TYPES: ActivityType[] = ['article:created', 'article:updated', 'article:status_changed', 'article:published', 'article:deleted', 'media:uploaded', 'media:updated', 'media:deleted', 'comment:created', 'comment:updated', 'comment:resolved', 'comment:deleted', 'auth:login', 'auth:logout'];
 
   let comments: Comment[] = [];
   let activities: Activity[] = [];
@@ -234,6 +235,7 @@
       articleId: detail.articleId as string | undefined,
       articleTitle: detail.articleTitle as string | undefined,
       assetId: detail.assetId as string | undefined,
+      commentId: detail.commentId as string | undefined,
       actor: (detail.actor as string) || currentUser.name,
       timestamp: (detail.timestamp as string) || new Date().toISOString(),
       detail: (detail.detail as string) || formatEvent(type, detail)
@@ -254,7 +256,9 @@
     if (type === 'media:updated') return `${actor} updated ${detail.name || 'media'}`;
     if (type === 'media:deleted') return `${actor} deleted ${detail.name || 'media'}`;
     if (type === 'comment:created') return `${actor} added a comment to ${title}`;
+    if (type === 'comment:updated') return `${actor} edited a comment in ${title}`;
     if (type === 'comment:resolved') return `${actor} resolved a discussion in ${title}`;
+    if (type === 'comment:deleted') return `${actor} deleted a comment in ${title}`;
     if (type === 'auth:login') return `${actor} signed in`;
     return `${actor} signed out`;
   }
@@ -352,11 +356,14 @@
 
   function saveEdit(comment: Comment) {
     if (!ensureActiveSession() || !currentUser.authenticated || !canModerate(comment) || !editingBody.trim()) return;
-    const nextComments = comments.map(item => item.id === comment.id ? { ...item, body: editingBody.trim(), updatedAt: new Date().toISOString(), mentions: extractMentions(editingBody) } : item);
+    const body = editingBody.trim();
+    const updatedAt = new Date().toISOString();
+    const nextComments = comments.map(item => item.id === comment.id ? { ...item, body, updatedAt, mentions: extractMentions(body) } : item);
     if (!persistComments(nextComments)) return;
     comments = nextComments;
     editingId = '';
     editingBody = '';
+    emit('comment:updated', { commentId: comment.id, articleId: comment.articleId, articleTitle: comment.articleTitle, actor: currentUser.name, updatedAt });
   }
 
   function deleteComment(comment: Comment) {
@@ -364,6 +371,7 @@
     const nextComments = comments.filter(item => item.id !== comment.id);
     if (!persistComments(nextComments)) return;
     comments = nextComments;
+    emit('comment:deleted', { commentId: comment.id, articleId: comment.articleId, articleTitle: comment.articleTitle, actor: currentUser.name });
   }
 
   function toggleResolved(comment: Comment) {

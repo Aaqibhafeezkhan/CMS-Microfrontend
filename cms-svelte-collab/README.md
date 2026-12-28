@@ -11,6 +11,7 @@ Svelte 3 + TypeScript microfrontend for article-linked discussions and browser-b
 - Refresh shared collections from same-tab CMS events and cross-tab storage changes.
 - Show media metadata updates (`media:updated`) alongside upload, delete, article, comment and auth activity.
 - Surface comment/activity persistence errors without pretending a failed write succeeded.
+- Record comment edits and deletions in the activity feed with safe identifiers and no comment bodies.
 
 Comments and activity are stored in `cms_collaboration_comments` and `cms_collaboration_activity`. This is a browser-local collaboration demonstration, not server-backed real-time messaging, multi-user presence or synchronized concurrent editing.
 

@@ -1,7 +1,7 @@
 export type CmsEventName =
   | 'auth:login' | 'auth:logout'
   | 'article:created' | 'article:updated' | 'article:status_changed' | 'article:published' | 'article:deleted'
-  | 'comment:created' | 'comment:resolved'
+  | 'comment:created' | 'comment:updated' | 'comment:resolved' | 'comment:deleted'
   | 'media:uploaded' | 'media:updated' | 'media:selected' | 'media:deleted';
 
 export interface CmsEventDetail {
