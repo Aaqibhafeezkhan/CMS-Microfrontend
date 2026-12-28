@@ -10,7 +10,7 @@ CMS Ultra is a client-side demonstration. Browser storage is the persistence bou
 | `cms_collaboration_comments` | Svelte Collaboration | Article-linked comments |
 | `cms_collaboration_activity` | Svelte Collaboration | Recent activity entries |
 | `cms_assets` | Vue Media | Asset metadata and stable media references |
-| `cms_media_selection` | Vue Media → React Editorial | One-shot selected asset reference |
+| `cms_media_selection` | Vue Media → React Editorial | One-shot selected asset reference with `altText` and `decorative` metadata |
 | `cms_platform_schema` | Root platform | Browser contract version metadata |
 | `cms_sidebar_collapsed` | Root shell | UI preference |
 
