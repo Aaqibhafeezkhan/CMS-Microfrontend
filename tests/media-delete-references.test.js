@@ -356,18 +356,18 @@ test('only media managers can open or complete deletion, and storage failures ro
 });
 
 test('the delete confirmation UI renders affected articles, acknowledgement and fail-closed warning', () => {
-  assert.match(mediaSource, /v-if="deleteReferences\\.length" class="delete-references">/);
-  assert.match(mediaSource, /v-for="article in deleteReferences" :key="article\\.id"><strong>\\{\\{ article\\.title \\}\\}<\\/strong> <code>\\{\\{ article\\.id \\}\\}<\\/code><\\/li>/);
-  assert.match(mediaSource, /<input v-model="confirmDeleteReferencesAcknowledged" type="checkbox">/);
-  assert.match(mediaSource, /@click="cancelDelete">Cancel<\\/button>/);
-  assert.match(mediaSource, /:disabled="!canConfirmDelete" @click="deleteAsset"/);
-  assert.match(mediaSource, /v-else-if="deleteReferencesUnreadable" class="delete-warning" role="alert">Saved articles could not be checked for references to this asset/);
-  assert.match(mediaSource, /canConfirmDelete\\(\\): boolean \\{ return Boolean\\(this\\.confirmDelete\\) && !this\\.deleteReferencesUnreadable/);
+  assert.ok(mediaSource.includes('v-if="deleteReferences.length" class="delete-references">'));
+  assert.ok(mediaSource.includes('<li v-for="article in deleteReferences" :key="article.id"><strong>{{ article.title }}</strong> <code>{{ article.id }}</code></li>'));
+  assert.ok(mediaSource.includes('<input v-model="confirmDeleteReferencesAcknowledged" type="checkbox">'));
+  assert.ok(mediaSource.includes('@click="cancelDelete">Cancel</button>'));
+  assert.ok(mediaSource.includes(':disabled="!canConfirmDelete" @click="deleteAsset"'));
+  assert.ok(mediaSource.includes('v-else-if="deleteReferencesUnreadable" class="delete-warning" role="alert">Saved articles could not be checked for references to this asset'));
+  assert.ok(mediaSource.includes('canConfirmDelete(): boolean { return Boolean(this.confirmDelete) && !this.deleteReferencesUnreadable'));
 });
 test('Editorial renders a missing-cover fallback in preview and editor when the local blob is gone', () => {
-  assert.match(editorialSource, /setCoverMediaMissing\\(true\\)/);
-  assert.match(editorialSource, /coverMediaMissing \\? <div className="cover-missing" role="status">Cover image is no longer available/);
-  assert.match(editorialSource, /coverMediaMissing && editor\\.coverMediaReference\\.trim\\(\\) \\? <span className="cover-missing" role="status">Cover image is no longer available/);
+  assert.ok(editorialSource.includes('setCoverMediaMissing(true)'));
+  assert.ok(editorialSource.includes('coverMediaMissing ? <div className="cover-missing" role="status">Cover image is no longer available.'));
+  assert.ok(editorialSource.includes('coverMediaMissing && editor.coverMediaReference.trim() ? <span className="cover-missing" role="status">Cover image is no longer available.'));
 });
 function loadCoverPreviewEffect() {
   const body = extractBetween(
