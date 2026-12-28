@@ -49,6 +49,49 @@
   const ROLES: Role[] = ['Administrator', 'Editor', 'Contributor'];
   const USERS = ['Admin User', 'Editor User', 'Contributor User', 'Maya Chen', 'Alex Morgan'];
   const EVENT_TYPES: ActivityType[] = ['article:created', 'article:updated', 'article:status_changed', 'article:published', 'article:deleted', 'media:uploaded', 'media:updated', 'media:deleted', 'comment:created', 'comment:updated', 'comment:resolved', 'comment:deleted', 'auth:login', 'auth:logout'];
+  const FILTER_ALL = 'All';
+  const ACTIVITY_CATEGORIES: { id: string; label: string }[] = [
+    { id: 'article', label: 'Article events' },
+    { id: 'media', label: 'Media events' },
+    { id: 'comment', label: 'Comment events' },
+    { id: 'auth', label: 'Auth events' }
+  ];
+
+  // Activity filter helpers. They have no component dependencies so they stay easy to unit test.
+  function eventCategory(type) {
+    const value = String(type == null ? '' : type);
+    const index = value.indexOf(':');
+    return index > 0 ? value.slice(0, index) : '';
+  }
+
+  function filterActivities(items, filters) {
+    const list = Array.isArray(items) ? items : [];
+    const active = filters && typeof filters === 'object' ? filters : {};
+    const article = active.article || FILTER_ALL;
+    const category = active.category || FILTER_ALL;
+    const actor = active.actor || FILTER_ALL;
+    const type = active.type || FILTER_ALL;
+    return list.filter(item => {
+      if (!item || typeof item !== 'object') return false;
+      if (article !== FILTER_ALL && item.articleId !== article) return false;
+      if (category !== FILTER_ALL && eventCategory(item.type) !== category) return false;
+      if (actor !== FILTER_ALL && item.actor !== actor) return false;
+      if (type !== FILTER_ALL && item.type !== type) return false;
+      return true;
+    });
+  }
+
+  function hasActiveActivityFilters(filters) {
+    const active = filters && typeof filters === 'object' ? filters : {};
+    return ['article', 'category', 'actor', 'type'].some(key => (active[key] || FILTER_ALL) !== FILTER_ALL);
+  }
+
+  function actorFilterChoices(items, selected) {
+    const list = Array.isArray(items) ? items : [];
+    const actors = Array.from(new Set(list.filter(item => item && typeof item.actor === 'string' && item.actor).map(item => item.actor))).sort();
+    if (selected && selected !== FILTER_ALL && !actors.includes(selected)) actors.push(selected);
+    return actors.sort();
+  }
 
   let comments: Comment[] = [];
   let activities: Activity[] = [];
@@ -59,9 +102,10 @@
   let newComment = '';
   let editingId = '';
   let editingBody = '';
-  let activityArticle = 'All';
-  let activityActor = 'All';
-  let activityType = 'All';
+  let activityArticle = FILTER_ALL;
+  let activityCategory = FILTER_ALL;
+  let activityActor = FILTER_ALL;
+  let activityType = FILTER_ALL;
   let activityOpen = false;
   let loading = true;
   let error = '';
@@ -70,12 +114,10 @@
 
   $: selectedArticle = articles.find(article => article.id === selectedArticleId);
   $: articleComments = comments.filter(comment => comment.articleId === selectedArticleId);
-  $: filteredActivities = activities.filter(item =>
-    (activityArticle === 'All' || item.articleId === activityArticle) &&
-    (activityActor === 'All' || item.actor === activityActor) &&
-    (activityType === 'All' || item.type === activityType)
-  );
-  $: actors = Array.from(new Set(activities.map(item => item.actor))).sort();
+  $: activityFilters = { article: activityArticle, category: activityCategory, actor: activityActor, type: activityType };
+  $: filteredActivities = filterActivities(activities, activityFilters);
+  $: activityActors = actorFilterChoices(activities, activityActor);
+  $: activityFiltersActive = hasActiveActivityFilters(activityFilters);
   $: mentionMatches = USERS.filter(user => user.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 5);
 
   onMount(() => {
@@ -301,6 +343,13 @@
     newComment = '';
   }
 
+  function clearActivityFilters() {
+    activityArticle = FILTER_ALL;
+    activityCategory = FILTER_ALL;
+    activityActor = FILTER_ALL;
+    activityType = FILTER_ALL;
+  }
+
   function extractMentions(text: string): string[] {
     return Array.from(new Set((text.match(/@[A-Za-z][A-Za-z0-9._-]*/g) || []).map(value => value.slice(1))));
   }
@@ -477,14 +526,21 @@
       {#if activityOpen}
         <aside class="activity panel">
           <div class="panel-head"><div><span class="eyebrow">CMS EVENTS</span><h2>Activity</h2></div></div>
-          <div class="filters">
-            <select bind:value={activityArticle}><option value="All">All articles</option>{#each articles as article}<option value={article.id}>{article.title}</option>{/each}</select>
-            <select bind:value={activityActor}><option value="All">All actors</option>{#each actors as actor}<option value={actor}>{actor}</option>{/each}</select>
-            <select bind:value={activityType}><option value="All">All event types</option>{#each EVENT_TYPES as type}<option value={type}>{typeLabel(type)}</option>{/each}</select>
+          <div class="filters" role="group" aria-label="Filter activity">
+            <select bind:value={activityCategory} aria-label="Filter by event category"><option value={FILTER_ALL}>All categories</option>{#each ACTIVITY_CATEGORIES as category}<option value={category.id}>{category.label}</option>{/each}</select>
+            <select bind:value={activityArticle} aria-label="Filter by article"><option value={FILTER_ALL}>All articles</option>{#each articles as article}<option value={article.id}>{article.title}</option>{/each}</select>
+            <select bind:value={activityActor} aria-label="Filter by actor"><option value={FILTER_ALL}>All actors</option>{#each activityActors as actor}<option value={actor}>{actor}</option>{/each}</select>
+            <select bind:value={activityType} aria-label="Filter by event type"><option value={FILTER_ALL}>All event types</option>{#each EVENT_TYPES as type}<option value={type}>{typeLabel(type)}</option>{/each}</select>
+            <button type="button" class="clear-filters" on:click={clearActivityFilters} disabled={!activityFiltersActive}>Clear filters</button>
           </div>
+          <div class="filters-summary" role="status" aria-live="polite">{#if activityFiltersActive}Showing {filteredActivities.length} of {activities.length} event{activities.length === 1 ? '' : 's'}{:else}{activities.length} event{activities.length === 1 ? '' : 's'}{/if}</div>
           <div class="feed">
             {#if filteredActivities.length === 0}
-              <div class="mini-state"><strong>No matching activity</strong><span>Events from Editorial, Auth, Media, and Collaboration will appear here.</span></div>
+              {#if activities.length === 0}
+                <div class="mini-state"><strong>No activity yet</strong><span>Events from Editorial, Auth, Media, and Collaboration will appear here.</span></div>
+              {:else}
+                <div class="mini-state"><strong>No matching activity</strong><span>No events match the current filters. Use Clear filters to show all {activities.length} event{activities.length === 1 ? '' : 's'}.</span></div>
+              {/if}
             {:else}
               {#each filteredActivities as item}
                 <div class="feed-item"><span class="event-dot"></span><div><strong>{item.detail}</strong><small>{item.actor} · {formatTime(item.timestamp)}</small><label>{typeLabel(item.type)}</label></div></div>
@@ -512,4 +568,8 @@
   @media (max-width: 1100px) { .layout { grid-template-columns: 220px minmax(0,1fr); }.activity { grid-column: 1 / -1; }.feed { max-height: 340px; }.hero { align-items: flex-start; flex-direction: column; }.identity { align-self: stretch; } }
   @media (max-width: 760px) { .workspace { padding: 1rem; }.layout { grid-template-columns: 1fr; }.articles { max-height: 260px; overflow: auto; }.discussion { min-height: 620px; }.activity { grid-column: auto; }h1 { font-size: 1.65rem; }.composer-footer { align-items: flex-start; flex-direction: column; }.composer-footer button { width: 100%; }.discussion-head { flex-direction: column; } }
   .composer-guest { margin: 0 0 .6rem; font-size: .75rem; color: var(--text-muted); }
+  .filters .clear-filters { border: 1px solid var(--border); background: white; border-radius: 8px; padding: .45rem .6rem; font-size: .68rem; font-weight: 700; color: var(--text-main); cursor: pointer; }
+  .filters .clear-filters:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+  .filters .clear-filters:disabled { opacity: .5; cursor: default; }
+  .filters-summary { padding: .5rem .8rem; border-bottom: 1px solid var(--border); font-size: .62rem; color: var(--text-muted); }
 </style>
