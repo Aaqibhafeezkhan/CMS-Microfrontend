@@ -1,4 +1,6 @@
 :focus-visible{outline:3px solid #4f46e5;outline-offset:3px}
+.nav-item:focus-visible,.sidebar-toggle:focus-visible,.mobile-nav-toggle:focus-visible{outline:3px solid #4f46e5;outline-offset:3px}
+.nav-item[aria-current="page"]{background:#eef2ff;color:var(--primary-accent);font-weight:600}
 button:disabled{cursor:not-allowed;opacity:.55}
 [hidden]{display:none!important}
 .cms-dashboard{max-width:1400px;margin:0 auto;color:var(--primary)}

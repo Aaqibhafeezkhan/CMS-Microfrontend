@@ -36,11 +36,11 @@
 </head>
 <body>
   <div class="sidebar-overlay" id="sidebar-overlay" onclick="toggleMobileMenu()"></div>
-  <button class="mobile-nav-toggle" id="mobile-toggle" onclick="toggleMobileMenu()">☰</button>
+  <button type="button" class="mobile-nav-toggle" id="mobile-toggle" onclick="toggleMobileMenu()" aria-label="Open navigation menu" aria-controls="app-sidebar" aria-expanded="false">☰</button>
 
   <div class="app-shell" id="app-shell">
     <!-- Sidebar Toggle Button (Desktop Only) -->
-    <button class="sidebar-toggle" id="sidebar-toggle" onclick="toggleSidebar()" aria-label="Toggle sidebar">
+    <button type="button" class="sidebar-toggle" id="sidebar-toggle" onclick="toggleSidebar()" aria-label="Toggle sidebar" aria-controls="app-sidebar" aria-expanded="true">
       <span class="sidebar-toggle-icon">◀</span>
     </button>
 
@@ -53,7 +53,7 @@
         </div>
       </a>
 
-      <nav class="sidebar-nav">
+      <nav class="sidebar-nav" aria-label="Modules">
         <p class="nav-label">Modules</p>
         <a href="/cms-root-orchestration/auth" id="nav-auth" class="nav-item">
           <span class="nav-icon">🔐</span>
@@ -179,11 +179,13 @@
       let matched = false;
       navItems.forEach(item => {
         const itemPath = new URL(item.href, location.origin).pathname;
-        if (path === itemPath || (path.startsWith(itemPath) && itemPath !== '/cms-root-orchestration' && itemPath !== '/cms-root-orchestration/')) {
-          item.classList.add('active');
+        const active = path === itemPath || (path.startsWith(itemPath) && itemPath !== '/cms-root-orchestration' && itemPath !== '/cms-root-orchestration/');
+        item.classList.toggle('active', active);
+        if (active) {
+          item.setAttribute('aria-current', 'page');
           matched = true;
         } else {
-          item.classList.remove('active');
+          item.removeAttribute('aria-current');
         }
       });
 
@@ -235,8 +237,11 @@
     function toggleSidebar() {
       const appShell = document.getElementById('app-shell');
       appShell.classList.toggle('sidebar-collapsed');
+      const collapsed = appShell.classList.contains('sidebar-collapsed');
+      const toggle = document.getElementById('sidebar-toggle');
+      if (toggle) toggle.setAttribute('aria-expanded', String(!collapsed));
       try {
-        localStorage.setItem('cms_sidebar_collapsed', appShell.classList.contains('sidebar-collapsed'));
+        localStorage.setItem('cms_sidebar_collapsed', collapsed);
       } catch (_) {
         // The visual toggle still works when browser storage is disabled.
       }
@@ -252,22 +257,51 @@
     if (sidebarCollapsed) {
       document.getElementById('app-shell').classList.add('sidebar-collapsed');
     }
+    const sidebarToggle = document.getElementById('sidebar-toggle');
+    if (sidebarToggle) sidebarToggle.setAttribute('aria-expanded', String(!sidebarCollapsed));
 
     // Mobile Menu Logic
-    function toggleMobileMenu() {
+    function setMobileMenu(open) {
       const sidebar = document.getElementById('app-sidebar');
       const overlay = document.getElementById('sidebar-overlay');
-      sidebar.classList.toggle('open');
-      overlay.classList.toggle('active');
+      const toggle = document.getElementById('mobile-toggle');
+      if (sidebar) sidebar.classList.toggle('open', open);
+      if (overlay) overlay.classList.toggle('active', open);
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.setAttribute('aria-label', open ? 'Close navigation menu' : 'Open navigation menu');
+      }
+    }
+
+    function toggleMobileMenu() {
+      const sidebar = document.getElementById('app-sidebar');
+      setMobileMenu(!(sidebar && sidebar.classList.contains('open')));
+    }
+
+    function hideRecoveryPanel() {
+      const panel = document.getElementById('cms-recovery-panel');
+      if (panel) panel.hidden = true;
+    }
+
+    function onRouteChange() {
+      syncSidebarUI();
+      hideRecoveryPanel();
+      setMobileMenu(false);
     }
 
     // Single-spa Navigation Interception
-    window.addEventListener('single-spa:routing-event', () => {
-      syncSidebarUI();
-      const sidebar = document.getElementById('app-sidebar');
-      const overlay = document.getElementById('sidebar-overlay');
-      if (sidebar) sidebar.classList.remove('open');
-      if (overlay) overlay.classList.remove('active');
+    window.addEventListener('single-spa:routing-event', onRouteChange);
+    window.addEventListener('popstate', () => { syncSidebarUI(); hideRecoveryPanel(); });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const sidebar = document.getElementById('app-sidebar');
+        if (sidebar && sidebar.classList.contains('open')) {
+          setMobileMenu(false);
+          const toggle = document.getElementById('mobile-toggle');
+          if (toggle) toggle.focus();
+        }
+      }
     });
 
     ['cms:auth_change', 'cms:auth:login', 'cms:auth:logout', 'cms:auth:expired', 'auth:login', 'auth:logout', 'storage'].forEach(eventName => {
@@ -275,6 +309,7 @@
     });
     
     // Initial Sync
+    setMobileMenu(false);
     syncSidebarUI();
 
     document.addEventListener('click', (e) => {
@@ -284,6 +319,7 @@
         if (url.origin === location.origin) {
           e.preventDefault();
           history.pushState(null, '', link.href);
+          onRouteChange();
         }
       }
     });

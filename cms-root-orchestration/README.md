@@ -12,7 +12,7 @@ cms-root-orchestration
   └── cms-vue-media        → /media      (Vue 2.6)
 ```
 
-All four MFEs are peers registered by the shell. The shell owns navigation, route gating, the dashboard, the shared design system, the versioned browser contract and single-spa error recovery.
+All four MFEs are peers registered by the shell. The shell owns navigation, route gating, the dashboard, the shared design system, the versioned browser contract and single-spa error recovery. Active module links expose `aria-current="page"`, keyboard focus stays outlined, and the mobile menu closes with Escape and returns focus to its toggle.
 
 ## Local development and build
 
