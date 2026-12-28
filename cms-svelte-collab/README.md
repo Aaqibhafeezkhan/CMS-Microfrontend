@@ -13,6 +13,8 @@ Svelte 3 + TypeScript microfrontend for article-linked discussions and browser-b
 
 Comments and activity are stored in `cms_collaboration_comments` and `cms_collaboration_activity`. This is a browser-local collaboration demonstration, not server-backed real-time messaging, multi-user presence or synchronized concurrent editing.
 
+Session handling is a client-side demo only. The workspace accepts the shared `cms_session` record only when it has a non-empty `user.id`, a supported role (`Administrator`, `Editor` or `Contributor`) and a future `expiresAt`. Missing, malformed or expired sessions are shown as a guest (`Not signed in`); guests can read discussions and activity but cannot create, edit, delete or resolve comments. The workspace re-checks `cms_session` on storage changes and `auth:login` / `auth:logout` events.
+
 ## Local development and build
 
 ```bash

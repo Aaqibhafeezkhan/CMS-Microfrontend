@@ -35,21 +35,24 @@
   }
 
   interface Session {
+    authenticated: boolean;
     name: string;
-    role: Role;
+    role: Role | null;
   }
 
   const COMMENTS_KEY = 'cms_collaboration_comments';
   const ACTIVITY_KEY = 'cms_collaboration_activity';
   const ARTICLES_KEY = 'cms_articles';
   const SESSION_KEY = 'cms_session';
+  const ROLES: Role[] = ['Administrator', 'Editor', 'Contributor'];
   const USERS = ['Admin User', 'Editor User', 'Contributor User', 'Maya Chen', 'Alex Morgan'];
   const EVENT_TYPES: ActivityType[] = ['article:created', 'article:updated', 'article:status_changed', 'article:published', 'article:deleted', 'media:uploaded', 'media:deleted', 'comment:created', 'comment:resolved', 'auth:login', 'auth:logout'];
 
   let comments: Comment[] = [];
   let activities: Activity[] = [];
   let articles: Article[] = [];
-  let currentUser: Session = { name: 'Admin User', role: 'Administrator' };
+  let currentUser: Session = { authenticated: false, name: 'Guest', role: null };
+  let expiryTimer: ReturnType<typeof setTimeout> | null = null;
   let selectedArticleId = '';
   let newComment = '';
   let editingId = '';
@@ -75,7 +78,7 @@
 
   onMount(() => {
     try {
-      currentUser = readSession();
+      syncSession();
       articles = readArticles();
       comments = readComments();
       activities = readActivities();
@@ -89,20 +92,84 @@
     }
 
     return () => {
+      clearExpiryTimer();
       window.removeEventListener('storage', handleStorage);
       EVENT_TYPES.forEach(type => window.removeEventListener(type, handleCmsEvent as EventListener));
     };
   });
 
   function readSession(): Session {
+    const guest = { authenticated: false, name: 'Guest', role: null };
     try {
-      const raw = JSON.parse(localStorage.getItem(SESSION_KEY) || '{}');
-      const user = raw.user || {};
-      const role = user.role || raw.role || 'Contributor';
-      return { name: user.name || user.email || raw.name || 'Current User', role: role as Role };
+      const raw = localStorage.getItem(SESSION_KEY);
+      if (!raw) return guest;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return guest;
+      const user = parsed.user;
+      if (!user || typeof user !== 'object' || Array.isArray(user)) return guest;
+      const id = typeof user.id === 'string' ? user.id.trim() : '';
+      const role = ROLES.includes(user.role) ? user.role : null;
+      const expiresAt = Number(parsed.expiresAt);
+      if (!id || !role || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return guest;
+      const name = typeof user.name === 'string' && user.name.trim()
+        ? user.name.trim()
+        : (typeof user.email === 'string' && user.email.trim() ? user.email.trim() : 'Current User');
+      return { authenticated: true, name, role };
     } catch {
-      return { name: 'Current User', role: 'Contributor' };
+      return guest;
     }
+  }
+
+  function clearExpiryTimer() {
+    if (expiryTimer !== null) {
+      clearTimeout(expiryTimer);
+      expiryTimer = null;
+    }
+  }
+
+  function syncSession() {
+    currentUser = readSession();
+    clearExpiryTimer();
+    if (!currentUser.authenticated) {
+      editingId = '';
+      editingBody = '';
+      mentionOpen = false;
+      mentionQuery = '';
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      const expiresAt = Number(parsed && parsed.expiresAt);
+      if (Number.isFinite(expiresAt)) {
+        const delay = Math.max(0, Math.min(expiresAt - Date.now(), 2147483647));
+        expiryTimer = setTimeout(() => { syncSession(); }, delay);
+      }
+    } catch {
+      // readSession already converts unreadable storage into a guest session.
+    }
+  }
+
+  function ensureActiveSession(): boolean {
+    syncSession();
+    return currentUser.authenticated;
+  }
+
+  function applySessionEvent(type: ActivityType): boolean {
+    if (type === 'auth:logout') {
+      clearExpiryTimer();
+      currentUser = { authenticated: false, name: 'Guest', role: null };
+      editingId = '';
+      editingBody = '';
+      mentionOpen = false;
+      mentionQuery = '';
+      return true;
+    }
+    if (type === 'auth:login') {
+      syncSession();
+      return true;
+    }
+    return false;
   }
 
   function readArticles(): Article[] {
@@ -193,16 +260,15 @@
     const custom = event as CustomEvent;
     const detail = custom.detail || {};
     const type = event.type as ActivityType;
-    if (type.startsWith('auth:')) {
-      currentUser = readSession();
-    }
+    const previousName = currentUser.name;
+    if (type.startsWith('auth:')) applySessionEvent(type);
     if (type.startsWith('article:')) {
       articles = readArticles();
       if (!selectedArticleId && articles.length) selectedArticleId = articles[0].id;
     }
     addActivity(type, {
       ...detail,
-      actor: detail.actor || detail.author || currentUser.name,
+      actor: detail.actor || detail.author || (detail.user && detail.user.name) || (type === 'auth:logout' ? previousName : currentUser.name),
       articleTitle: detail.articleTitle || detail.title,
       timestamp: detail.updatedAt || detail.timestamp || new Date().toISOString()
     });
@@ -216,7 +282,7 @@
         articles = readArticles();
         if (!articles.some(article => article.id === selectedArticleId)) selectedArticleId = articles[0]?.id || '';
       }
-      if (event.key === SESSION_KEY) currentUser = readSession();
+      if (event.key === SESSION_KEY || event.key === null) syncSession();
     } catch {
       error = 'A browser storage update could not be loaded. Existing discussion data remains unchanged in this tab.';
     }
@@ -247,10 +313,12 @@
   }
 
   function canModerate(comment?: Comment) {
-    return currentUser.role === 'Administrator' || currentUser.role === 'Editor' || comment?.author === currentUser.name;
+    if (!currentUser.authenticated) return false;
+    return currentUser.role === 'Administrator' || currentUser.role === 'Editor' || (Boolean(comment) && comment?.author === currentUser.name);
   }
 
   function addComment() {
+    if (!ensureActiveSession() || !currentUser.authenticated) return;
     if (!selectedArticleId || !newComment.trim()) return;
     const article = selectedArticle;
     if (!article) return;
@@ -259,7 +327,7 @@
       articleId: article.id,
       articleTitle: article.title,
       author: currentUser.name,
-      role: currentUser.role,
+      role: currentUser.role as Role,
       body: newComment.trim(),
       createdAt: new Date().toISOString(),
       resolved: false,
@@ -274,13 +342,13 @@
   }
 
   function startEdit(comment: Comment) {
-    if (!canModerate(comment)) return;
+    if (!ensureActiveSession() || !currentUser.authenticated || !canModerate(comment)) return;
     editingId = comment.id;
     editingBody = comment.body;
   }
 
   function saveEdit(comment: Comment) {
-    if (!canModerate(comment) || !editingBody.trim()) return;
+    if (!ensureActiveSession() || !currentUser.authenticated || !canModerate(comment) || !editingBody.trim()) return;
     const nextComments = comments.map(item => item.id === comment.id ? { ...item, body: editingBody.trim(), updatedAt: new Date().toISOString(), mentions: extractMentions(editingBody) } : item);
     if (!persistComments(nextComments)) return;
     comments = nextComments;
@@ -289,14 +357,14 @@
   }
 
   function deleteComment(comment: Comment) {
-    if (!canModerate(comment)) return;
+    if (!ensureActiveSession() || !currentUser.authenticated || !canModerate(comment)) return;
     const nextComments = comments.filter(item => item.id !== comment.id);
     if (!persistComments(nextComments)) return;
     comments = nextComments;
   }
 
   function toggleResolved(comment: Comment) {
-    if (!canModerate(comment)) return;
+    if (!ensureActiveSession() || !currentUser.authenticated || !canModerate(comment)) return;
     const resolved = !comment.resolved;
     const nextComments = comments.map(item => item.id === comment.id ? { ...item, resolved } : item);
     if (!persistComments(nextComments)) return;
@@ -322,7 +390,7 @@
       <h1>Discuss content. Resolve decisions.</h1>
       <p>Article discussions and a live CMS activity stream, connected through browser-level contracts.</p>
     </div>
-    <div class="identity"><span class="avatar">{currentUser.name.slice(0, 1).toUpperCase()}</span><div><strong>{currentUser.name}</strong><small>{currentUser.role}</small></div></div>
+    <div class="identity"><span class="avatar">{(currentUser.name || 'G').slice(0, 1).toUpperCase()}</span><div><strong>{currentUser.name}</strong><small>{currentUser.authenticated ? currentUser.role : 'Not signed in'}</small></div></div>
   </header>
 
   {#if loading}
@@ -364,7 +432,7 @@
                   <div class="comment-avatar">{comment.author.slice(0, 1).toUpperCase()}</div>
                   <div class="comment-main">
                     <div class="comment-meta"><strong>{comment.author}</strong><span>{comment.role}</span><time>{formatTime(comment.createdAt)}</time>{#if comment.updatedAt}<em>edited</em>{/if}</div>
-                    {#if editingId === comment.id}
+                    {#if editingId === comment.id && currentUser.authenticated && canModerate(comment)}
                       <textarea bind:value={editingBody} rows="3"></textarea><div class="actions"><button on:click={() => saveEdit(comment)}>Save</button><button class="ghost" on:click={() => editingId = ''}>Cancel</button></div>
                     {:else}
                       <p class="body">{comment.body}</p>
@@ -381,11 +449,14 @@
           </div>
           <div class="composer">
             <div class="composer-label">Comment on <strong>{selectedArticle.title}</strong></div>
+            {#if !currentUser.authenticated}
+              <p class="composer-guest">Sign in to join the discussion. Guest sessions can read comments and activity.</p>
+            {/if}
             <div class="compose-wrap">
-              <textarea value={newComment} on:input={(event) => updateMentionState((event.currentTarget as HTMLTextAreaElement).value)} on:keydown={(event) => event.key === 'Enter' && (event.metaKey || event.ctrlKey) && addComment()} placeholder="Add context, ask a question, or mention @someone…" rows="3"></textarea>
-              {#if mentionOpen && mentionMatches.length}<div class="mentions-menu">{#each mentionMatches as user}<button on:click={() => chooseMention(user)}>@{user}</button>{/each}</div>{/if}
+              <textarea value={newComment} disabled={!currentUser.authenticated} on:input={(event) => currentUser.authenticated && updateMentionState((event.currentTarget as HTMLTextAreaElement).value)} on:keydown={(event) => currentUser.authenticated && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && addComment()} placeholder={currentUser.authenticated ? "Add context, ask a question, or mention @someone…" : "Sign in to comment…"} rows="3"></textarea>
+              {#if currentUser.authenticated && mentionOpen && mentionMatches.length}<div class="mentions-menu">{#each mentionMatches as user}<button on:click={() => chooseMention(user)}>@{user}</button>{/each}</div>{/if}
             </div>
-            <div class="composer-footer"><span>Use <b>@name</b> to mention a teammate · Ctrl/Cmd + Enter to post</span><button on:click={addComment} disabled={!newComment.trim()}>Post comment</button></div>
+            <div class="composer-footer"><span>Use <b>@name</b> to mention a teammate · Ctrl/Cmd + Enter to post</span><button on:click={addComment} disabled={!currentUser.authenticated || !newComment.trim()}>Post comment</button></div>
           </div>
         {:else}
           <div class="empty"><div class="empty-icon">◌</div><strong>Select an article</strong><span>Choose an article to view its discussion.</span></div>
@@ -429,4 +500,5 @@
   .activity { min-width: 0; }.filters { display: grid; gap: .45rem; padding: .8rem; border-bottom: 1px solid var(--border); }.filters select { width: 100%; border: 1px solid var(--border); background: white; border-radius: 8px; padding: .5rem; font-size: .7rem; color: var(--text-main); }.feed { max-height: 620px; overflow: auto; }.feed-item { display: flex; gap: .7rem; padding: .9rem; border-bottom: 1px solid var(--border); }.feed-item strong,.feed-item small,.feed-item label { display: block; }.feed-item strong { font-size: .72rem; line-height: 1.4; }.feed-item small { color: var(--text-muted); font-size: .62rem; margin-top: .25rem; }.feed-item label { display: inline-block; margin-top: .4rem; font-size: .58rem; color: var(--primary); background: #f5f3ff; padding: .2rem .35rem; border-radius: 4px; }.mini-state,.empty,.state { padding: 2rem; color: var(--text-muted); text-align: center; }.mini-state strong,.mini-state span,.empty strong,.empty span,.state strong,.state p { display: block; }.mini-state strong,.empty strong { color: var(--text-main); font-size: .8rem; }.mini-state span,.empty span { font-size: .7rem; margin-top: .3rem; line-height: 1.5; }.empty { margin: auto; }.empty-icon { font-size: 2rem; color: var(--primary); margin-bottom: .5rem; }.state { margin: 3rem auto; max-width: 500px; }.state.error { border: 1px solid #fecaca; border-radius: 14px; background: #fffafa; }.state p { font-size: .8rem; margin: .5rem 0 1rem; }.spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: spin .7s linear infinite; margin-bottom: .8rem; }@keyframes spin { to { transform: rotate(360deg); } }
   @media (max-width: 1100px) { .layout { grid-template-columns: 220px minmax(0,1fr); }.activity { grid-column: 1 / -1; }.feed { max-height: 340px; }.hero { align-items: flex-start; flex-direction: column; }.identity { align-self: stretch; } }
   @media (max-width: 760px) { .workspace { padding: 1rem; }.layout { grid-template-columns: 1fr; }.articles { max-height: 260px; overflow: auto; }.discussion { min-height: 620px; }.activity { grid-column: auto; }h1 { font-size: 1.65rem; }.composer-footer { align-items: flex-start; flex-direction: column; }.composer-footer button { width: 100%; }.discussion-head { flex-direction: column; } }
+  .composer-guest { margin: 0 0 .6rem; font-size: .75rem; color: var(--text-muted); }
 </style>
