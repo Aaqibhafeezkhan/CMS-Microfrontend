@@ -9,6 +9,7 @@ Svelte 3 + TypeScript microfrontend for article-linked discussions and browser-b
 - Recognize and suggest demo-user mentions.
 - Filter the activity feed by article, actor and event type.
 - Refresh shared collections from same-tab CMS events and cross-tab storage changes.
+- Show media metadata updates (`media:updated`) alongside upload, delete, article, comment and auth activity.
 - Surface comment/activity persistence errors without pretending a failed write succeeded.
 
 Comments and activity are stored in `cms_collaboration_comments` and `cms_collaboration_activity`. This is a browser-local collaboration demonstration, not server-backed real-time messaging, multi-user presence or synchronized concurrent editing.

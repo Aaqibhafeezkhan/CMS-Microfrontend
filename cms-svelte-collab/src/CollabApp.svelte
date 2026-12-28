@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
 
   type Role = 'Administrator' | 'Editor' | 'Contributor';
-  type ActivityType = 'article:created' | 'article:updated' | 'article:status_changed' | 'article:published' | 'article:deleted' | 'media:uploaded' | 'media:deleted' | 'comment:created' | 'comment:resolved' | 'auth:login' | 'auth:logout';
+  type ActivityType = 'article:created' | 'article:updated' | 'article:status_changed' | 'article:published' | 'article:deleted' | 'media:uploaded' | 'media:updated' | 'media:deleted' | 'comment:created' | 'comment:resolved' | 'auth:login' | 'auth:logout';
 
   interface Article {
     id: string;
@@ -29,6 +29,7 @@
     type: ActivityType;
     articleId?: string;
     articleTitle?: string;
+    assetId?: string;
     actor: string;
     timestamp: string;
     detail: string;
@@ -46,7 +47,7 @@
   const SESSION_KEY = 'cms_session';
   const ROLES: Role[] = ['Administrator', 'Editor', 'Contributor'];
   const USERS = ['Admin User', 'Editor User', 'Contributor User', 'Maya Chen', 'Alex Morgan'];
-  const EVENT_TYPES: ActivityType[] = ['article:created', 'article:updated', 'article:status_changed', 'article:published', 'article:deleted', 'media:uploaded', 'media:deleted', 'comment:created', 'comment:resolved', 'auth:login', 'auth:logout'];
+  const EVENT_TYPES: ActivityType[] = ['article:created', 'article:updated', 'article:status_changed', 'article:published', 'article:deleted', 'media:uploaded', 'media:updated', 'media:deleted', 'comment:created', 'comment:resolved', 'auth:login', 'auth:logout'];
 
   let comments: Comment[] = [];
   let activities: Activity[] = [];
@@ -232,6 +233,7 @@
       type,
       articleId: detail.articleId as string | undefined,
       articleTitle: detail.articleTitle as string | undefined,
+      assetId: detail.assetId as string | undefined,
       actor: (detail.actor as string) || currentUser.name,
       timestamp: (detail.timestamp as string) || new Date().toISOString(),
       detail: (detail.detail as string) || formatEvent(type, detail)
@@ -242,13 +244,14 @@
 
   function formatEvent(type: ActivityType, detail: Record<string, unknown>) {
     const title = detail.articleTitle || 'an article';
-    const actor = detail.actor || currentUser.name;
+    const actor = detail.actor || detail.uploader || currentUser.name;
     if (type === 'article:created') return `${actor} created ${title}`;
     if (type === 'article:updated') return `${actor} edited ${title}`;
     if (type === 'article:status_changed') return `${actor} changed ${title} status to ${detail.status || 'updated'}`;
     if (type === 'article:published') return `${actor} published ${title}`;
     if (type === 'article:deleted') return `${actor} deleted ${title}`;
     if (type === 'media:uploaded') return `${actor} uploaded ${detail.name || 'media'}`;
+    if (type === 'media:updated') return `${actor} updated ${detail.name || 'media'}`;
     if (type === 'media:deleted') return `${actor} deleted ${detail.name || 'media'}`;
     if (type === 'comment:created') return `${actor} added a comment to ${title}`;
     if (type === 'comment:resolved') return `${actor} resolved a discussion in ${title}`;
@@ -268,7 +271,7 @@
     }
     addActivity(type, {
       ...detail,
-      actor: detail.actor || detail.author || (detail.user && detail.user.name) || (type === 'auth:logout' ? previousName : currentUser.name),
+      actor: detail.actor || detail.author || detail.uploader || (detail.user && detail.user.name) || (type === 'auth:logout' ? previousName : currentUser.name),
       articleTitle: detail.articleTitle || detail.title,
       timestamp: detail.updatedAt || detail.timestamp || new Date().toISOString()
     });

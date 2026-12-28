@@ -101,7 +101,7 @@ function readAssets(): Asset[] {
   if (!Array.isArray(parsed)) throw new Error('Stored media data is invalid.');
   return parsed.map(normalizeAsset);
 }
-function emitMediaEvent(name: string, asset: Asset): void { window.dispatchEvent(new CustomEvent(name, { detail: { assetId: asset.id, name: asset.name, url: asset.url, reference: asset.url, type: asset.type, size: asset.bytes, width: asset.width, height: asset.height, uploader: asset.uploader, uploadedAt: asset.uploadedAt, tags: asset.tags, altText: asset.altText, source: 'cms-vue-media' } })); }
+function emitMediaEvent(name: string, asset: Asset): void { window.dispatchEvent(new CustomEvent(name, { detail: { assetId: asset.id, name: asset.name, actor: getUploader(), url: asset.url, reference: asset.url, type: asset.type, size: asset.bytes, width: asset.width, height: asset.height, uploader: asset.uploader, uploadedAt: asset.uploadedAt, tags: asset.tags, altText: asset.altText, source: 'cms-vue-media' } })); }
 export default Vue.extend({
   name: 'MediaApp',
   data() { return { assets: [] as Asset[], previewUrls: {} as Record<string, string>, assetSyncVersion: 0, loading: true, error: '', notice: '', search: '', typeFilter: 'all', sortBy: 'newest', viewMode: 'grid', selectedAsset: null as Asset | null, confirmDelete: null as Asset | null, draftAltText: '', draftTags: '', sessionRole: 'Guest' }; },
