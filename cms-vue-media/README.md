@@ -13,7 +13,7 @@ Vue 2.6 + TypeScript microfrontend for browser-local image asset management.
 
 Uploaded files are stored only in the current browser profile. They are not publicly hosted or synchronized across devices. Persisted article covers use `media://<assetId>`; temporary object URLs are only used to display previews.
 
-Deleting an asset checks `cms_articles` for references to it first. A referenced asset lists the affected article titles and IDs in the confirmation and requires an explicit acknowledgement before deletion; canceling changes nothing.
+Deleting an asset checks `cms_articles` for references to it first. A referenced asset lists the affected article titles and IDs in the confirmation and requires an explicit acknowledgement before deletion; canceling changes nothing. If the article collection is malformed or unreadable, deletion is blocked without changing media metadata or IndexedDB.
 
 ## Local development and build
 

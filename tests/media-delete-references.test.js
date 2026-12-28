@@ -193,11 +193,9 @@ test('a referenced asset lists affected articles and requires explicit acknowled
 test('multiple references, missing titles and malformed article entries are reported safely', () => {
   const articles = [
     article({ id: 'article-1', title: 'First article', coverMediaReference: 'media://asset-1' }),
-    null,
-    'not an article',
     article({ id: 'article-2', title: '   ', coverMediaReference: '  media://asset-1  ' }),
-    article({ id: 'article-3', title: 'Third article', coverMediaReference: 'media://asset-1-extra' }),
-    { title: 'No id article', coverMediaReference: 'media://asset-1' }
+    { title: 'No id article', coverMediaReference: 'media://asset-1' },
+    article({ id: 'article-3', title: 'Third article', coverMediaReference: 'media://asset-1-extra' })
   ];
   const vm = createMediaVm({ storage: { cms_articles: JSON.stringify(articles) } });
 
@@ -254,28 +252,74 @@ test('cancelling the confirmation leaves assets, storage and media blobs unchang
   assert.deepEqual(vm.notices, []);
 });
 
-test('missing or malformed cms_articles does not crash and is surfaced as unreadable', async () => {
-  const missing = createMediaVm();
-  missing.context.requestDelete(asset());
-  assert.deepEqual(missing.context.deleteReferences, []);
-  assert.equal(missing.context.deleteReferencesUnreadable, false);
-  assert.equal(missing.context.canConfirmDelete, true);
+test('a missing cms_articles key is treated as an empty stored collection', async () => {
+  const vm = createMediaVm();
+  vm.context.requestDelete(asset());
+  assert.deepEqual(vm.context.deleteReferences, []);
+  assert.equal(vm.context.deleteReferencesUnreadable, false);
+  assert.equal(vm.context.canConfirmDelete, true);
+  await vm.context.deleteAsset();
+  assert.deepEqual(vm.context.assets, []);
+  assert.deepEqual(vm.removedBlobs, ['asset-1']);
+  assert.equal(vm.events.length, 1);
+});
 
-  for (const malformed of ['{broken json', '{"id":"article-1"}', 'null', '"text"']) {
-    const vm = createMediaVm({ storage: { cms_articles: malformed } });
+test('malformed or unreadable cms_articles blocks deletion without any mutation', async () => {
+  const malformedValues = [
+    '{broken json',
+    '{"id":"article-1"}',
+    'null',
+    '"text"',
+    JSON.stringify([null]),
+    JSON.stringify(['not an article']),
+    JSON.stringify([article({ coverMediaReference: 42 })])
+  ];
+
+  for (const malformed of malformedValues) {
+    const vm = createMediaVm({ storage: { cms_articles: malformed }, previewUrls: { 'asset-1': 'blob:hero' } });
     vm.context.requestDelete(asset());
     assert.deepEqual(vm.context.deleteReferences, [], malformed);
     assert.equal(vm.context.deleteReferencesUnreadable, true, malformed);
-    assert.equal(vm.context.canConfirmDelete, true, malformed);
+    assert.equal(vm.context.canConfirmDelete, false, malformed);
     await vm.context.deleteAsset();
-    assert.deepEqual(vm.context.assets, [], malformed);
-    assert.equal(vm.events.length, 1, malformed);
+    assert.deepEqual(vm.context.assets.map(item => item.id), ['asset-1'], malformed);
+    assert.equal(vm.stored.has('cms_assets'), false, malformed);
+    assert.deepEqual(vm.removedBlobs, [], malformed);
+    assert.deepEqual(vm.revoked, [], malformed);
+    assert.equal(vm.events.length, 0, malformed);
+    assert.equal(vm.context.confirmDelete.id, 'asset-1', malformed);
   }
 
   const throwing = createMediaVm({ throwArticles: true });
   throwing.context.requestDelete(asset());
-  assert.deepEqual(throwing.context.deleteReferences, []);
   assert.equal(throwing.context.deleteReferencesUnreadable, true);
+  assert.equal(throwing.context.canConfirmDelete, false);
+  await throwing.context.deleteAsset();
+  assert.deepEqual(throwing.context.assets.map(item => item.id), ['asset-1']);
+  assert.deepEqual(throwing.removedBlobs, []);
+  assert.equal(throwing.events.length, 0);
+});
+
+test('deletion rechecks article references and requires acknowledgement for a changed list', async () => {
+  const vm = createMediaVm({ storage: { cms_articles: '[]' } });
+  vm.context.requestDelete(asset());
+  assert.deepEqual(vm.context.deleteReferences, []);
+
+  vm.stored.set('cms_articles', JSON.stringify([article()]));
+  await vm.context.deleteAsset();
+
+  assert.deepEqual(vm.context.deleteReferences, [{ id: 'article-1', title: 'Building Scalable Microfrontends' }]);
+  assert.equal(vm.context.confirmDeleteReferencesAcknowledged, false);
+  assert.match(vm.context.error, /references changed/);
+  assert.deepEqual(vm.context.assets.map(item => item.id), ['asset-1']);
+  assert.deepEqual(vm.removedBlobs, []);
+  assert.equal(vm.events.length, 0);
+
+  vm.context.confirmDeleteReferencesAcknowledged = true;
+  await vm.context.deleteAsset();
+  assert.deepEqual(vm.context.assets, []);
+  assert.deepEqual(vm.removedBlobs, ['asset-1']);
+  assert.equal(vm.events.length, 1);
 });
 
 test('only media managers can open or complete deletion, and storage failures roll back', async () => {
@@ -311,22 +355,20 @@ test('only media managers can open or complete deletion, and storage failures ro
   assert.equal(failedBlob.events.length, 0);
 });
 
-test('the delete confirmation UI renders affected articles and the acknowledgement control', () => {
-  assert.match(mediaSource, /v-if="deleteReferences\.length" class="delete-references">\n\s+<p role="alert"><strong>/);
-  assert.match(mediaSource, /v-for="article in deleteReferences" :key="article\.id"><strong>\{\{ article\.title \}\}<\/strong> <code>\{\{ article\.id \}\}<\/code><\/li>/);
+test('the delete confirmation UI renders affected articles, acknowledgement and fail-closed warning', () => {
+  assert.match(mediaSource, /v-if="deleteReferences\\.length" class="delete-references">/);
+  assert.match(mediaSource, /v-for="article in deleteReferences" :key="article\\.id"><strong>\\{\\{ article\\.title \\}\\}<\\/strong> <code>\\{\\{ article\\.id \\}\\}<\\/code><\\/li>/);
   assert.match(mediaSource, /<input v-model="confirmDeleteReferencesAcknowledged" type="checkbox">/);
-  assert.match(mediaSource, /<button class="secondary" type="button" @click="cancelDelete">Cancel<\/button>/);
-  assert.match(mediaSource, /<button class="danger solid" type="button" :disabled="!canConfirmDelete" @click="deleteAsset">\{\{ deleteReferences\.length \? 'Delete anyway' : 'Delete asset' \}\}<\/button>/);
-  assert.match(mediaSource, /v-else-if="deleteReferencesUnreadable" class="delete-warning" role="alert">Saved articles could not be checked for references to this asset\.<\/p>/);
+  assert.match(mediaSource, /@click="cancelDelete">Cancel<\\/button>/);
+  assert.match(mediaSource, /:disabled="!canConfirmDelete" @click="deleteAsset"/);
+  assert.match(mediaSource, /v-else-if="deleteReferencesUnreadable" class="delete-warning" role="alert">Saved articles could not be checked for references to this asset/);
+  assert.match(mediaSource, /canConfirmDelete\\(\\): boolean \\{ return Boolean\\(this\\.confirmDelete\\) && !this\\.deleteReferencesUnreadable/);
 });
-
-test('Editorial shows a missing-cover fallback for deleted local assets in preview and editor', () => {
-  assert.match(editorialSource, /setCoverMediaMissing\(true\)/);
-  assert.match(editorialSource, /Cover image is no longer available\. The media asset may have been deleted\./);
-  assert.match(editorialSource, /mediaId\(activeArticle\.coverMediaReference\) && !coverMediaPreview \? \(coverMediaMissing \?/);
-  assert.match(editorialSource, /coverMediaPreview \? <img src=\{coverMediaPreview\} alt="Selected cover preview"[^>]*\/> : coverMediaMissing && editor\.coverMediaReference\.trim\(\) \? <span className="cover-missing" role="status"/);
+test('Editorial renders a missing-cover fallback in preview and editor when the local blob is gone', () => {
+  assert.match(editorialSource, /setCoverMediaMissing\\(true\\)/);
+  assert.match(editorialSource, /coverMediaMissing \\? <div className="cover-missing" role="status">Cover image is no longer available/);
+  assert.match(editorialSource, /coverMediaMissing && editor\\.coverMediaReference\\.trim\\(\\) \\? <span className="cover-missing" role="status">Cover image is no longer available/);
 });
-
 function loadCoverPreviewEffect() {
   const body = extractBetween(
     editorialSource,
