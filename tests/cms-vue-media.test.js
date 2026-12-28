@@ -12,6 +12,20 @@ function extractBetween(text, start, end) {
   return text.slice(s, e);
 }
 
+function extractRefreshMethod() {
+  const start = '    async refreshAssetsFromStorage(seedMissing = false)';
+  const end = '    handleSessionStorage(event: StorageEvent): void {';
+  let method = extractBetween(source, start, end).trimEnd();
+  method = method.replace(/,\s*$/, '');
+  method = method.replace(
+    'async refreshAssetsFromStorage(seedMissing = false): Promise<void> {',
+    'async function refreshAssetsFromStorage(seedMissing = false) {'
+  );
+  return method
+    .replace(/: Record<string, string>/g, '')
+    .replace(/: string\[\]/g, '');
+}
+
 test('details panel shows download action only for local media assets', () => {
   assert.match(source, /v-if="canDownloadSelectedAsset"[^>]*@click="downloadAsset"[^>]*>\s*Download\s*<\/button>/);
   assert.match(source, /canDownloadSelectedAsset\(\): boolean \{ return Boolean\(this\.selectedAsset && mediaAssetId\(this\.selectedAsset\.url\)\); \}/);
@@ -172,4 +186,120 @@ test('download surfaces IndexedDB unavailable errors', async () => {
 
   await fn.call(ctx);
   assert.equal(ctx.error, 'IndexedDB is unavailable in this browser.');
+});
+
+test('cross-tab media refresh applies external additions and metadata updates, revokes deleted previews, and preserves filters', async () => {
+  const method = extractRefreshMethod();
+
+  const current = [
+    { id: 'kept', name: 'kept.png', url: 'media://kept', type: 'image/png', altText: 'Old alt', tags: ['old'] },
+    { id: 'deleted', name: 'deleted.png', url: 'media://deleted', type: 'image/png', altText: '', tags: [] }
+  ];
+  const updated = [
+    { ...current[0], altText: 'Updated alt', tags: ['updated'] },
+    { id: 'added', name: 'added.png', url: 'media://added', type: 'image/png', altText: '', tags: [] },
+    { id: 'remote', name: 'remote.png', url: 'https://cdn.example/remote.png', type: 'image/png', altText: '', tags: [] }
+  ];
+  const readIds = [];
+  const created = [];
+  const revoked = [];
+  const storage = { getItem: key => key === 'cms_assets' ? JSON.stringify(updated) : null };
+  const refresh = new Function(
+    'STORAGE_KEY', 'localStorage', 'readAssets', 'normalizeAsset', 'readMediaBlob', 'mediaAssetId', 'URL',
+    'return (' + method + ')'
+  )(
+    'cms_assets',
+    storage,
+    () => { throw new Error('refresh must not seed or write during a storage event'); },
+    asset => asset,
+    async id => { readIds.push(id); return { id }; },
+    reference => reference.startsWith('media://') ? reference.slice(8) : null,
+    {
+      createObjectURL: blob => { created.push(blob.id); return 'blob:' + blob.id; },
+      revokeObjectURL: url => revoked.push(url)
+    }
+  );
+  const vm = {
+    assetSyncVersion: 0,
+    assets: current,
+    previewUrls: { kept: 'blob:kept', deleted: 'blob:deleted' },
+    selectedAsset: current[0],
+    draftAltText: 'Old alt',
+    draftTags: 'old',
+    search: 'updated',
+    typeFilter: 'image',
+    sortBy: 'name',
+    error: ''
+  };
+
+  await refresh.call(vm);
+
+  assert.deepEqual(readIds, ['added']);
+  assert.deepEqual(created, ['added']);
+  assert.deepEqual(revoked, ['blob:deleted']);
+  assert.deepEqual(vm.assets.map(asset => asset.id), ['kept', 'added', 'remote']);
+  assert.equal(vm.assets[0].altText, 'Updated alt');
+  assert.equal(vm.previewUrls.kept, 'blob:kept');
+  assert.equal(vm.previewUrls.added, 'blob:added');
+  assert.equal(vm.previewUrls.deleted, undefined);
+  assert.equal(vm.selectedAsset.altText, 'Updated alt');
+  assert.equal(vm.draftAltText, 'Updated alt');
+  assert.equal(vm.draftTags, 'updated');
+  assert.equal(vm.search, 'updated');
+  assert.equal(vm.typeFilter, 'image');
+  assert.equal(vm.sortBy, 'name');
+});
+
+test('cross-tab media refresh reports missing IndexedDB blobs without discarding metadata', async () => {
+  const method = extractRefreshMethod();
+  const assets = [{ id: 'missing', name: 'missing.png', url: 'media://missing', type: 'image/png', altText: '', tags: [] }];
+  const revoked = [];
+  const refresh = new Function(
+    'STORAGE_KEY', 'localStorage', 'readAssets', 'normalizeAsset', 'readMediaBlob', 'mediaAssetId', 'URL',
+    'return (' + method + ')'
+  )(
+    'cms_assets',
+    { getItem: key => key === 'cms_assets' ? JSON.stringify(assets) : null },
+    () => [],
+    asset => asset,
+    async () => null,
+    reference => reference.startsWith('media://') ? reference.slice(8) : null,
+    { createObjectURL: () => 'blob:unused', revokeObjectURL: url => revoked.push(url) }
+  );
+  const vm = {
+    assetSyncVersion: 0,
+    assets: [],
+    previewUrls: {},
+    selectedAsset: null,
+    draftAltText: '',
+    draftTags: '',
+    error: ''
+  };
+
+  await refresh.call(vm);
+
+  assert.deepEqual(vm.assets, assets);
+  assert.equal(vm.previewUrls.missing, undefined);
+  assert.equal(vm.error, 'The original file for missing.png is missing from browser media storage.');
+  assert.deepEqual(revoked, []);
+});
+
+test('storage events retain session handling and refresh media metadata only for media changes', () => {
+  const method = extractBetween(source, '    handleSessionStorage(event: StorageEvent): void {', '    saveAssets(): boolean {')
+    .trimEnd()
+    .replace(/,\s*$/, '')
+    .replace('handleSessionStorage(event: StorageEvent): void {', 'function handleSessionStorage(event) {');
+  const events = [];
+  const handler = new Function('return (' + method + ')')();
+  const vm = {
+    syncSessionRole: () => events.push('session'),
+    refreshAssetsFromStorage: () => events.push('assets')
+  };
+
+  handler.call(vm, { key: 'cms_assets' });
+  handler.call(vm, { key: 'cms_session' });
+  handler.call(vm, { key: 'unrelated' });
+  handler.call(vm, { key: null });
+
+  assert.deepEqual(events, ['assets', 'session', 'session', 'assets']);
 });

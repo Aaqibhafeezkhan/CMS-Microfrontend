@@ -104,7 +104,7 @@ function readAssets(): Asset[] {
 function emitMediaEvent(name: string, asset: Asset): void { window.dispatchEvent(new CustomEvent(name, { detail: { assetId: asset.id, name: asset.name, url: asset.url, reference: asset.url, type: asset.type, size: asset.bytes, width: asset.width, height: asset.height, uploader: asset.uploader, uploadedAt: asset.uploadedAt, tags: asset.tags, altText: asset.altText, source: 'cms-vue-media' } })); }
 export default Vue.extend({
   name: 'MediaApp',
-  data() { return { assets: [] as Asset[], previewUrls: {} as Record<string, string>, loading: true, error: '', notice: '', search: '', typeFilter: 'all', sortBy: 'newest', viewMode: 'grid', selectedAsset: null as Asset | null, confirmDelete: null as Asset | null, draftAltText: '', draftTags: '', sessionRole: 'Guest' }; },
+  data() { return { assets: [] as Asset[], previewUrls: {} as Record<string, string>, assetSyncVersion: 0, loading: true, error: '', notice: '', search: '', typeFilter: 'all', sortBy: 'newest', viewMode: 'grid', selectedAsset: null as Asset | null, confirmDelete: null as Asset | null, draftAltText: '', draftTags: '', sessionRole: 'Guest' }; },
   computed: {
     filteredAssets(): Asset[] { const query = this.search.toLowerCase(); return this.assets.filter((asset: Asset) => { const haystack = [asset.name, asset.altText, asset.uploader, ...asset.tags].join(' ').toLowerCase(); return (!query || haystack.includes(query)) && (this.typeFilter === 'all' || asset.type.startsWith(`${this.typeFilter}/`)); }).sort((a: Asset, b: Asset) => { if (this.sortBy === 'name') return a.name.localeCompare(b.name); if (this.sortBy === 'size') return b.bytes - a.bytes; const comparison = new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(); return this.sortBy === 'oldest' ? -comparison : comparison; }); },
     imageCount(): number { return this.assets.filter((asset: Asset) => asset.type.startsWith('image/')).length; },
@@ -120,26 +120,10 @@ export default Vue.extend({
     window.addEventListener('storage', vm.handleSessionStorage);
     window.addEventListener('auth:login', vm.syncSessionRole);
     window.addEventListener('auth:logout', vm.syncSessionRole);
-    void (async () => {
-      try {
-        vm.assets = readAssets();
-        for (const asset of vm.assets) {
-          const id = mediaAssetId(asset.url);
-          if (id) {
-            const blob = await readMediaBlob(id);
-            if (blob) vm.$set(vm.previewUrls, asset.id, URL.createObjectURL(blob));
-            else vm.error = 'The original file for ' + asset.name + ' is missing from browser media storage.';
-          }
-        }
-      } catch {
-        vm.assets = [];
-        vm.error = 'The stored media library could not be read. Existing browser data was not overwritten.';
-      } finally {
-        vm.loading = false;
-      }
-    })();
+    void vm.refreshAssetsFromStorage(true).finally(() => { vm.loading = false; });
   },
   beforeDestroy() {
+    this.assetSyncVersion += 1;
     window.removeEventListener('storage', (this as any).handleSessionStorage);
     window.removeEventListener('auth:login', (this as any).syncSessionRole);
     window.removeEventListener('auth:logout', (this as any).syncSessionRole);
@@ -160,8 +144,83 @@ export default Vue.extend({
         this.sessionRole = 'Guest';
       }
     },
+    async refreshAssetsFromStorage(seedMissing = false): Promise<void> {
+      const syncVersion = ++this.assetSyncVersion;
+      let nextAssets;
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved === null && seedMissing) nextAssets = readAssets();
+        else if (saved === null) nextAssets = [];
+        else {
+          const parsed = JSON.parse(saved);
+          if (!Array.isArray(parsed)) throw new Error('Stored media data is invalid.');
+          nextAssets = parsed.map(normalizeAsset);
+        }
+      } catch {
+        this.error = 'The stored media library could not be read. Existing browser data was not overwritten.';
+        return;
+      }
+
+      const currentAssets = new Map(this.assets.map(asset => [asset.id, asset]));
+      const nextPreviewUrls: Record<string, string> = {};
+      const createdUrls: string[] = [];
+      let missingAssetName = '';
+
+      for (const asset of nextAssets) {
+        const id = mediaAssetId(asset.url);
+        if (!id) continue;
+        const previousAsset = currentAssets.get(asset.id);
+        const existingUrl = this.previewUrls[asset.id];
+        if (previousAsset && mediaAssetId(previousAsset.url) === id && existingUrl) {
+          nextPreviewUrls[asset.id] = existingUrl;
+          continue;
+        }
+        try {
+          const blob = await readMediaBlob(id);
+          if (syncVersion !== this.assetSyncVersion) {
+            createdUrls.forEach(url => URL.revokeObjectURL(url));
+            return;
+          }
+          if (blob) {
+            const objectUrl = URL.createObjectURL(blob);
+            createdUrls.push(objectUrl);
+            nextPreviewUrls[asset.id] = objectUrl;
+          } else if (!missingAssetName) {
+            missingAssetName = asset.name;
+          }
+        } catch {
+          if (!missingAssetName) missingAssetName = asset.name;
+        }
+      }
+
+      if (syncVersion !== this.assetSyncVersion) {
+        createdUrls.forEach(url => URL.revokeObjectURL(url));
+        return;
+      }
+
+      Object.entries(this.previewUrls).forEach(([id, url]) => {
+        if (nextPreviewUrls[id] !== url) URL.revokeObjectURL(url);
+      });
+      this.previewUrls = nextPreviewUrls;
+      this.assets = nextAssets;
+
+      if (this.selectedAsset) {
+        const previousSelected = this.selectedAsset;
+        const updatedSelected = nextAssets.find(asset => asset.id === previousSelected.id);
+        if (!updatedSelected) this.selectedAsset = null;
+        else {
+          if (this.draftAltText === previousSelected.altText) this.draftAltText = updatedSelected.altText;
+          if (this.draftTags === previousSelected.tags.join(', ')) this.draftTags = updatedSelected.tags.join(', ');
+          this.selectedAsset = updatedSelected;
+        }
+      }
+
+      if (missingAssetName) this.error = 'The original file for ' + missingAssetName + ' is missing from browser media storage.';
+      else if (this.error.startsWith('The original file for ')) this.error = '';
+    },
     handleSessionStorage(event: StorageEvent): void {
       if (event.key === SESSION_KEY || event.key === null) this.syncSessionRole();
+      if (event.key === STORAGE_KEY || event.key === null) void this.refreshAssetsFromStorage();
     },
     saveAssets(): boolean { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.assets)); this.error = ''; return true; } catch { this.error = 'The media library could not be saved. Browser storage may be unavailable or full.'; return false; } },
     openFilePicker(): void { (this.$refs.fileInput as HTMLInputElement).click(); }, toggleView(): void { this.viewMode = this.viewMode === 'grid' ? 'list' : 'grid'; }, clearFilters(): void { this.search = ''; this.typeFilter = 'all'; this.sortBy = 'newest'; },
