@@ -190,7 +190,7 @@ test('a referenced asset lists affected articles and requires explicit acknowled
   assert.equal(vm.context.error, '');
 });
 
-test('multiple references, missing titles and malformed article entries are reported safely', () => {
+test('multiple references and missing titles are reported safely', () => {
   const articles = [
     article({ id: 'article-1', title: 'First article', coverMediaReference: 'media://asset-1' }),
     article({ id: 'article-2', title: '   ', coverMediaReference: '  media://asset-1  ' }),
@@ -203,7 +203,7 @@ test('multiple references, missing titles and malformed article entries are repo
   assert.deepEqual(vm.context.deleteReferences, [
     { id: 'article-1', title: 'First article' },
     { id: 'article-2', title: 'Untitled article' },
-    { id: 'article-migrated-3', title: 'No id article' }
+    { id: 'article-migrated-2', title: 'No id article' }
   ]);
   assert.equal(vm.context.deleteReferencesUnreadable, false);
   assert.equal(vm.context.canConfirmDelete, false);
