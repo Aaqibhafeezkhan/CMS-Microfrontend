@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { canPerformArticleTransition, isValidArticleTransition } from './article-workflow';
 import { coverImageAlt, normalizeCoverAlt, selectionCoverFields } from './media-alt';
+import { createUniqueSlug, getSlugForTitleChange, slugify } from './article-slug';
 import { useEffect, useMemo, useState } from 'react';
 
 type Status = 'Draft' | 'Review' | 'Published' | 'Archived';
@@ -17,6 +18,7 @@ interface Article {
   id: string;
   title: string;
   slug: string;
+  slugManuallyEdited: boolean;
   body: string;
   excerpt: string;
   coverMediaReference: string;
@@ -35,6 +37,7 @@ interface Article {
 interface EditorState {
   title: string;
   slug: string;
+  slugManuallyEdited: boolean;
   body: string;
   excerpt: string;
   coverMediaReference: string;
@@ -61,6 +64,7 @@ const ARTICLE_EVENTS: Record<string, string> = {
 const emptyEditor: EditorState = {
   title: '',
   slug: '',
+  slugManuallyEdited: false,
   body: '',
   excerpt: '',
   coverMediaReference: '',
@@ -72,10 +76,6 @@ const emptyEditor: EditorState = {
 
 function createId(): string {
   return `article-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function slugify(value: string): string {
-  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
 function parseList(value: string): string[] {
@@ -107,6 +107,9 @@ function normalizeArticle(raw: Partial<Article>, index: number): Article {
     id: String(raw.id || `migrated-${Date.now()}-${index}`),
     title,
     slug: raw.slug || slugify(title),
+    slugManuallyEdited: typeof raw.slugManuallyEdited === 'boolean'
+      ? raw.slugManuallyEdited
+      : Boolean(raw.slug && raw.slug !== slugify(title)),
     body: raw.body || raw.excerpt || '',
     excerpt: raw.excerpt || raw.body?.slice(0, 180) || '',
     coverMediaReference: raw.coverMediaReference || '',
@@ -130,6 +133,7 @@ function readArticles(): Article[] {
       id: 'article-1',
       title: 'Building Scalable Microfrontends',
       slug: 'building-scalable-microfrontends',
+      slugManuallyEdited: false,
       body: 'Architectural patterns for modern web applications.',
       excerpt: 'Architectural patterns for modern web applications.',
       coverMediaReference: '',
@@ -287,6 +291,7 @@ export function EditorialApp(): React.ReactElement {
   const toEditorState = (article: Article): EditorState => ({
     title: article.title,
     slug: article.slug,
+    slugManuallyEdited: article.slugManuallyEdited,
     body: article.body,
     excerpt: article.excerpt,
     coverMediaReference: article.coverMediaReference,
@@ -323,7 +328,9 @@ export function EditorialApp(): React.ReactElement {
   const validateEditor = (): string => {
     if (!editor.title.trim()) return 'Title is required.';
     if (!editor.body.trim()) return 'Body content is required.';
-    const slug = editor.slug.trim() || slugify(editor.title);
+    const slug = editor.slugManuallyEdited
+      ? editor.slug.trim()
+      : createUniqueSlug(editor.title, articles, activeArticle?.id, activeArticle?.id || 'new-article');
     const duplicate = articles.some(article => article.slug === slug && article.id !== activeArticle?.id);
     if (duplicate) return 'Slug must be unique.';
     return '';
@@ -335,12 +342,15 @@ export function EditorialApp(): React.ReactElement {
     if (!can(role, activeArticle ? 'edit' : 'create')) { setError('Your role does not have permission to save this article.'); return null; }
     const now = new Date().toISOString();
     const session = getSession();
-    const slug = editor.slug.trim() || slugify(editor.title);
     if (activeArticle) {
+      const slug = editor.slugManuallyEdited
+        ? editor.slug.trim()
+        : createUniqueSlug(editor.title, articles, activeArticle.id, activeArticle.id);
       const updated: Article = {
         ...activeArticle,
         title: editor.title.trim(),
         slug,
+        slugManuallyEdited: editor.slugManuallyEdited,
         body: editor.body,
         excerpt: editor.excerpt.trim() || editor.body.slice(0, 180),
         coverMediaReference: editor.coverMediaReference.trim(),
@@ -360,10 +370,15 @@ export function EditorialApp(): React.ReactElement {
       setMessage('Draft saved.');
       return updated;
     } else {
+      const id = createId();
+      const slug = editor.slugManuallyEdited
+        ? editor.slug.trim()
+        : createUniqueSlug(editor.title, articles, undefined, id);
       const created: Article = {
-        id: createId(),
+        id,
         title: editor.title.trim(),
         slug,
+        slugManuallyEdited: editor.slugManuallyEdited,
         body: editor.body,
         excerpt: editor.excerpt.trim() || editor.body.slice(0, 180),
         coverMediaReference: editor.coverMediaReference.trim(),
@@ -426,11 +441,13 @@ export function EditorialApp(): React.ReactElement {
   const duplicateArticle = (article: Article) => {
     if (!can(role, 'create')) { setError('Your role does not have permission to create articles.'); return; }
     const now = new Date().toISOString();
+    const id = createId();
     const duplicate: Article = {
       ...article,
-      id: createId(),
+      id,
       title: `${article.title} (Copy)`,
-      slug: `${article.slug}-copy-${Date.now().toString().slice(-5)}`,
+      slug: createUniqueSlug(`${article.title} (Copy)`, articles, undefined, id),
+      slugManuallyEdited: false,
       status: 'Draft',
       author: getSession().name,
       createdAt: now,
@@ -544,8 +561,8 @@ export function EditorialApp(): React.ReactElement {
         <section className="module-card editor-form" style={{ padding: '2rem', boxShadow: 'var(--shadow-lg)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'center', marginBottom: '1.5rem' }}><div><h3 style={{ margin: 0 }}>{activeArticle ? 'Edit article' : 'Create article'}</h3><p style={{ margin: '.25rem 0 0', color: 'var(--text-muted)' }}>{activeArticle ? `Version ${activeArticle.revision}` : 'New draft'}</p></div><button onClick={closeEditor}>Back</button></div>
           <div className="editor-grid">
-            <label>Title<input value={editor.title} onChange={event => setEditor({ ...editor, title: event.target.value })} placeholder="Article title" /></label>
-            <label>Slug<input value={editor.slug} onChange={event => setEditor({ ...editor, slug: event.target.value })} placeholder="article-slug" /></label>
+            <label>Title<input value={editor.title} onChange={event => setEditor(current => ({ ...current, title: event.target.value, slug: getSlugForTitleChange(event.target.value, current.slug, current.slugManuallyEdited) }))} placeholder="Article title" /></label>
+            <label>Slug<input value={editor.slug} onChange={event => setEditor({ ...editor, slug: event.target.value, slugManuallyEdited: Boolean(event.target.value.trim()) })} placeholder="article-slug" /></label>
             <label>Excerpt<input value={editor.excerpt} onChange={event => setEditor({ ...editor, excerpt: event.target.value })} placeholder="Short summary" /></label>
             <label>Cover media reference<input value={editor.coverMediaReference} onChange={event => setEditor({ ...editor, coverMediaReference: event.target.value, coverMediaAlt: '', coverMediaDecorative: false })} placeholder="Choose an asset or paste an image URL" /><button type="button" onClick={() => window.open("/cms-root-orchestration/media", "_blank", "noopener,noreferrer")}>Open Media Library</button>{coverMediaPreview ? <img src={coverMediaPreview} alt={coverImageAlt(editor, 'Selected cover preview')} aria-hidden={editor.coverMediaDecorative || undefined} style={{ maxWidth: "100%", maxHeight: "160px", objectFit: "cover", borderRadius: "8px" }} /> : coverMediaMissing && editor.coverMediaReference.trim() ? <span className="cover-missing" role="status">Cover image is no longer available. The media asset may have been deleted.</span> : null}</label>
             <label>Tags<input value={editor.tags} onChange={event => setEditor({ ...editor, tags: event.target.value })} placeholder="cms, architecture" /></label>
