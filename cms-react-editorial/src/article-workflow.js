@@ -25,5 +25,26 @@ function canPerformArticleTransition(role, current, target) {
   return isValidArticleTransition(current, target) && roleCanPerform(role, permissionForTarget(target));
 }
 
+const DECISION_NOTE_MAX_LENGTH = 500;
+
+function isReturnForChanges(current, target) {
+  return current === 'Review' && target === 'Draft';
+}
+
+function validateDecisionNote(current, target, note) {
+  if (!isReturnForChanges(current, target)) return { valid: true, note: '' };
+  const normalized = typeof note === 'string' ? note.trim() : '';
+  if (!normalized) {
+    return { valid: false, note: '', reason: 'A decision note is required when returning an article for changes.' };
+  }
+  if (normalized.length > DECISION_NOTE_MAX_LENGTH) {
+    return { valid: false, note: '', reason: `A decision note must be ${DECISION_NOTE_MAX_LENGTH} characters or fewer.` };
+  }
+  return { valid: true, note: normalized };
+}
+
 exports.isValidArticleTransition = isValidArticleTransition;
 exports.canPerformArticleTransition = canPerformArticleTransition;
+exports.isReturnForChanges = isReturnForChanges;
+exports.validateDecisionNote = validateDecisionNote;
+exports.DECISION_NOTE_MAX_LENGTH = DECISION_NOTE_MAX_LENGTH;

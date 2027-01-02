@@ -34,6 +34,7 @@
     actor: string;
     timestamp: string;
     detail: string;
+    decisionNote?: string;
   }
 
   interface Session {
@@ -280,7 +281,8 @@
       commentId: detail.commentId as string | undefined,
       actor: (detail.actor as string) || currentUser.name,
       timestamp: (detail.timestamp as string) || new Date().toISOString(),
-      detail: (detail.detail as string) || formatEvent(type, detail)
+      detail: (detail.detail as string) || formatEvent(type, detail),
+      ...(typeof detail.decisionNote === 'string' && detail.decisionNote.trim() ? { decisionNote: detail.decisionNote.trim() } : {})
     };
     const next = [activity, ...activities].slice(0, 200);
     if (persistActivities(next)) activities = next;
@@ -291,7 +293,11 @@
     const actor = detail.actor || detail.uploader || currentUser.name;
     if (type === 'article:created') return `${actor} created ${title}`;
     if (type === 'article:updated') return `${actor} edited ${title}`;
-    if (type === 'article:status_changed') return `${actor} changed ${title} status to ${detail.status || 'updated'}`;
+    if (type === 'article:status_changed') {
+      const note = typeof detail.decisionNote === 'string' ? detail.decisionNote.trim() : '';
+      if (detail.previousStatus === 'Review' && detail.status === 'Draft' && note) return `${actor} returned ${title} for changes: ${note}`;
+      return `${actor} changed ${title} status to ${detail.status || 'updated'}`;
+    }
     if (type === 'article:published') return `${actor} published ${title}`;
     if (type === 'article:deleted') return `${actor} deleted ${title}`;
     if (type === 'media:uploaded') return `${actor} uploaded ${detail.name || 'media'}`;

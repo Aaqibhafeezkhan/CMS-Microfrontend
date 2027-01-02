@@ -62,6 +62,11 @@
         return { valid: false, reason: 'media:selected decorative must be a boolean when provided.' };
       }
     }
+    if (name === 'article:status_changed' && detail.status === 'Draft' && detail.previousStatus === 'Review') {
+      if (typeof detail.decisionNote !== 'string' || !detail.decisionNote.trim()) {
+        return { valid: false, reason: 'Returning an article from Review to Draft requires a non-empty decisionNote.' };
+      }
+    }
     if (name === 'auth:login' && (!isRecord(detail.user) || typeof detail.user.id !== 'string' || !detail.user.id.trim())) {
       return { valid: false, reason: 'Login events require a user with a stable id.' };
     }
