@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { canPerformArticleTransition, isValidArticleTransition } from './article-workflow';
+import { canPerformArticleTransition, isValidArticleTransition, validateDecisionNote } from './article-workflow';
 import { coverImageAlt, normalizeCoverAlt, selectionCoverFields } from './media-alt';
 import { createUniqueSlug, getSlugForTitleChange, slugify } from './article-slug';
 import { useEffect, useMemo, useState } from 'react';
@@ -158,7 +158,7 @@ function readArticles(): Article[] {
   return normalized;
 }
 
-function emitArticleEvent(type: string, article: Article, previousStatus?: Status): void {
+function emitArticleEvent(type: string, article: Article, previousStatus?: Status, decisionNote?: string): void {
   const eventName = ARTICLE_EVENTS[type];
   if (!eventName) return;
   window.dispatchEvent(new CustomEvent(eventName, {
@@ -170,9 +170,23 @@ function emitArticleEvent(type: string, article: Article, previousStatus?: Statu
       author: article.author,
       updatedAt: article.updatedAt,
       revision: article.revision,
+      ...(decisionNote ? { decisionNote } : {}),
       source: 'cms-react-editorial'
     }
   }));
+}
+
+function ReturnForChanges({ articleId, onReturn }: { articleId: string; onReturn: (articleId: string, note: string) => boolean }) {
+  const [note, setNote] = useState('');
+  const submit = () => {
+    if (onReturn(articleId, note)) setNote('');
+  };
+  return (
+    <span className="return-for-changes" style={{ display: 'inline-flex', gap: '.35rem', alignItems: 'center' }}>
+      <input aria-label="Decision note" placeholder="Decision note" value={note} onChange={event => setNote(event.target.value)} />
+      <button onClick={submit}>Return for changes</button>
+    </span>
+  );
 }
 
 function can(role: string, permission: 'create' | 'edit' | 'review' | 'publish' | 'delete' | 'archive'): boolean {
@@ -405,7 +419,7 @@ export function EditorialApp(): React.ReactElement {
     return activeArticle || null;
   };
 
-  const transition = (target: Status, sourceArticle?: Article): boolean => {
+  const transition = (target: Status, sourceArticle?: Article, decisionNote?: string): boolean => {
     const article = sourceArticle || activeArticle;
     if (!article) return false;
     const current = article.status;
@@ -417,10 +431,16 @@ export function EditorialApp(): React.ReactElement {
       setError('Your role does not have permission for this workflow action.');
       return false;
     }
+    const note = validateDecisionNote(current, target, decisionNote);
+    if (!note.valid) {
+      setError(note.reason || 'A decision note is required when returning an article for changes.');
+      return false;
+    }
     const now = new Date().toISOString();
-    const updated = { ...article, status: target, updatedAt: now, revision: article.revision + 1, revisions: [...article.revisions, { version: article.revision + 1, updatedAt: now, editor: getSession().name, summary: `Status changed from ${current} to ${target}` }] };
+    const summary = note.note ? `Returned to Draft with decision note: ${note.note}` : `Status changed from ${current} to ${target}`;
+    const updated = { ...article, status: target, updatedAt: now, revision: article.revision + 1, revisions: [...article.revisions, { version: article.revision + 1, updatedAt: now, editor: getSession().name, summary }] };
     if (!persist(articles.map(item => item.id === updated.id ? updated : item))) return false;
-    emitArticleEvent('status', updated, current);
+    emitArticleEvent('status', updated, current, note.note || undefined);
     if (target === 'Published') emitArticleEvent('published', updated, current);
     setActiveArticle(updated);
     setMessage(target === 'Published' ? 'Article published.' : `Article moved to ${target}.`);
@@ -462,7 +482,7 @@ export function EditorialApp(): React.ReactElement {
 
   const renderStatusActions = (article: Article) => {
     if (article.status === 'Draft') return <button onClick={() => { transition('Review', article); }}>Submit for review</button>;
-    if (article.status === 'Review') return <React.Fragment><button onClick={() => { transition('Published', article); }}>Approve & publish</button><button onClick={() => { transition('Draft', article); }}>Reject</button></React.Fragment>;
+    if (article.status === 'Review') return <React.Fragment><button onClick={() => { transition('Published', article); }}>Approve & publish</button><ReturnForChanges articleId={article.id} onReturn={(id, note) => transition('Draft', articles.find(item => item.id === id) || article, note)} /></React.Fragment>;
     if (article.status === 'Published') return <React.Fragment><button onClick={() => { transition('Draft', article); }}>Unpublish</button><button onClick={() => { transition('Archived', article); }}>Archive</button></React.Fragment>;
     return <button onClick={() => { transition('Draft', article); }}>Restore</button>;
   };
@@ -570,7 +590,7 @@ export function EditorialApp(): React.ReactElement {
           </div>
           <label style={{ marginTop: '1rem' }}>Body content<textarea value={editor.body} onChange={event => setEditor({ ...editor, body: event.target.value })} placeholder="Write the article…" /></label>
           <div className="editor-actions" style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', marginTop: '1.25rem' }}>
-            <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}><button onClick={saveDraft} disabled={!can(role, activeArticle ? 'edit' : 'create')}>Save draft</button>{activeArticle && activeArticle.status === 'Draft' && <button onClick={() => { const saved = saveDraft(); if (saved) transition('Review', saved); }}>Submit for review</button>}<button onClick={() => activeArticle ? openPreview({ ...activeArticle, ...{ title: editor.title, body: editor.body, excerpt: editor.excerpt, slug: editor.slug || slugify(editor.title), tags: parseList(editor.tags), categories: parseList(editor.categories), coverMediaReference: editor.coverMediaReference, coverMediaAlt: editor.coverMediaAlt, coverMediaDecorative: editor.coverMediaDecorative } }) : setError('Save the draft before previewing it.')}>Preview</button></div>
+            <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}><button onClick={saveDraft} disabled={!can(role, activeArticle ? 'edit' : 'create')}>Save draft</button>{activeArticle && activeArticle.status === 'Draft' && <button onClick={() => { const saved = saveDraft(); if (saved) transition('Review', saved); }}>Submit for review</button>}{activeArticle && activeArticle.status === 'Review' && <React.Fragment><button onClick={() => transition('Published', activeArticle)}>Approve & publish</button><ReturnForChanges articleId={activeArticle.id} onReturn={(id, note) => transition('Draft', articles.find(item => item.id === id) || activeArticle, note)} /></React.Fragment>}<button onClick={() => activeArticle ? openPreview({ ...activeArticle, ...{ title: editor.title, body: editor.body, excerpt: editor.excerpt, slug: editor.slug || slugify(editor.title), tags: parseList(editor.tags), categories: parseList(editor.categories), coverMediaReference: editor.coverMediaReference, coverMediaAlt: editor.coverMediaAlt, coverMediaDecorative: editor.coverMediaDecorative } }) : setError('Save the draft before previewing it.')}>Preview</button></div>
             <button className="primary-action" onClick={saveDraft} disabled={!can(role, activeArticle ? 'edit' : 'create')}>Save changes</button>
           </div>
         </section>
